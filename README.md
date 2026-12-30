@@ -1,0 +1,30 @@
+# Bridgecraft
+
+A bridge-building puzzle game that runs in the browser and installs to your iPhone home screen.
+
+## Play
+
+Open `index.html` in a browser, or host the folder on GitHub Pages and open the URL in Safari.
+To add it to your iPhone home screen: Safari, Share, Add to Home Screen.
+
+## How to play
+
+- Tap an empty spot to place a joint. Drag from one joint to another to build a member.
+- Tap a joint (without dragging) to remove it. Tap a member to remove it.
+- Choose wood or steel. Steel is stronger but costs more.
+- Press Test. Vehicles drive from the left bank to the right bank. Every vehicle must cross.
+
+## Layout
+
+- `src/physics.js` the truss solver (position-based, breaks members over capacity)
+- `src/levels.js` the level list and reference designs used by the tests
+- `src/game.js` rendering, input and screens
+- `test/verify.js` checks that every level's reference bridge passes
+
+## Test
+
+    node test/verify.js
+
+## Credits
+
+Physics is a simplified approximation written for this game. Art and levels are original.
