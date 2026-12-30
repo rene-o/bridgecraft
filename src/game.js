@@ -426,7 +426,11 @@
   function drawBank(x0, x1, edgeX, dir, t) {
     var lv = state.level;
     var top = lv.bankY;
-    ctx.fillStyle = '#8b7a66';
+    var rock = ctx.createLinearGradient(0, top, 0, H);
+    rock.addColorStop(0, '#9b8a74');
+    rock.addColorStop(0.5, '#7f6e5c');
+    rock.addColorStop(1, '#5d5044');
+    ctx.fillStyle = rock;
     ctx.beginPath();
     ctx.moveTo(x0, top + 14);
     ctx.lineTo(x1, top + 14);
@@ -444,6 +448,17 @@
       ctx.lineTo(x1, yy + 6);
       ctx.stroke();
     }
+    // foam where the bank meets the river
+    ctx.strokeStyle = 'rgba(255,255,255,0.55)';
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    var edge = dir < 0 ? edgeX + 2 : edgeX - 2;
+    for (var fy = P.WATER_Y + 2; fy < H; fy += 26) {
+      var fx = edge + Math.sin(fy * 0.2 + t * 3) * 2;
+      ctx.moveTo(fx, fy);
+      ctx.lineTo(fx + (dir < 0 ? 4 : -4), fy + 6);
+    }
+    ctx.stroke();
     // grassy lip with a soft edge toward the river
     ctx.fillStyle = '#5c9d4e';
     ctx.beginPath();
