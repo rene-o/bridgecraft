@@ -76,7 +76,7 @@
       vehicle('car', 70, 0),
       vehicle('tractor', 60, 2)
     ], { panels: 3, depth: 80, mat: 'wood' }),
-    level(4, 'Heavier cargo', 250, [vehicle('truck', 55, 0)], { panels: 4, depth: 90, mat: 'wood' }),
+    level(4, 'Heavier cargo', 250, [vehicle('bus', 55, 0)], { panels: 4, depth: 120, mat: 'wood' }),
     level(5, 'Wider river', 280, [vehicle('car', 70, 0)], { panels: 4, depth: 90, mat: 'steel' }),
     level(6, 'Steady convoy', 300, [
       vehicle('bus', 55, 0),
