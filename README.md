@@ -4,7 +4,7 @@ A bridge-building puzzle game that runs in the browser and installs to your iPho
 
 ## Play
 
-Open `index.html` in a browser, or host the folder on GitHub Pages and open the URL in Safari.
+Play at https://rene-o.github.io/bridgecraft/ (on a phone, hold it sideways).
 To add it to your iPhone home screen: Safari, Share, Add to Home Screen.
 
 ## How to play
