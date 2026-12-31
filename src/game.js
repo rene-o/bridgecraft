@@ -1,19 +1,22 @@
 /*
  * Bridgecraft: rendering, input and screen flow.
- * World coordinates are 1000 x 600; the canvas letterboxes to fit.
+ * The camera zooms to the river of the current level; scenery fills the rest of the screen.
  */
 (function () {
   'use strict';
 
   var P = window.Physics;
   var L = window.Levels;
-  var W = 1000, H = 600;
+  var VIEW_TOP = 200, VIEW_BOTTOM = 580;   // world heights that are always visible
+  var VIEW_SIDE = 110;                      // bank shown on each side of the river
+  var MENU_LEVEL = L.LEVELS[5];             // its reference bridge plays behind the menu
   var STORAGE_KEY = 'bridgecraft.progress.v1';
+  var GRID = L.GRID;
   var NODE_HIT = 16;
+  var TOUCH_HIT = 28;   // fingers get a larger target for dragging
   var MEMBER_HIT = 9;
-  var MIN_JOINT_GAP = 16;
   var MIN_MEMBER = 16;
-  var TOP_LIMIT = 110;
+  var TOP_LIMIT = 230;
 
   var canvas = document.getElementById('scene');
   var ctx = canvas.getContext('2d');
@@ -25,6 +28,7 @@
     budget: document.getElementById('budget'),
     message: document.getElementById('message'),
     matBtn: document.getElementById('mat-btn'),
+    undoBtn: document.getElementById('undo-btn'),
     clearBtn: document.getElementById('clear-btn'),
     testBtn: document.getElementById('test-btn'),
     menuBtn: document.getElementById('menu-btn'),
@@ -50,7 +54,10 @@
     oy: 0,
     t: 0,
     lastFrame: 0,
-    flash: null
+    flash: null,
+    history: [],
+    acc: 0,
+    view: null
   };
 
   // ---------- progress ----------
@@ -79,10 +86,16 @@
     canvas.height = Math.round(h * dpr);
     canvas.style.width = w + 'px';
     canvas.style.height = h + 'px';
-    state.scale = Math.min(w / W, h / H);
-    state.ox = (w - W * state.scale) / 2;
-    state.oy = (h - H * state.scale) / 2;
+    var lv = state.level || MENU_LEVEL;
+    var tall = VIEW_BOTTOM - VIEW_TOP;
+    state.scale = Math.min(w / (lv.rightX - lv.leftX + 2 * VIEW_SIDE), h / tall);
+    state.ox = w / 2 - (lv.leftX + lv.rightX) / 2 * state.scale;
+    state.oy = (h - tall * state.scale) / 2 - VIEW_TOP * state.scale;
     state.dpr = dpr;
+    state.view = {
+      x0: -state.ox / state.scale, x1: (w - state.ox) / state.scale,
+      y0: -state.oy / state.scale, y1: (h - state.oy) / state.scale
+    };
   }
 
   function toWorld(e) {
@@ -92,8 +105,10 @@
     };
   }
 
+  // The grid is lined up with the deck, so joints can sit exactly at road height.
   function snap(p) {
-    return { x: Math.round(p.x / 20) * 20, y: Math.round(p.y / 20) * 20 };
+    var y0 = state.level.bankY;
+    return { x: Math.round(p.x / GRID) * GRID, y: y0 + Math.round((p.y - y0) / GRID) * GRID };
   }
 
   // ---------- design helpers ----------
@@ -109,9 +124,9 @@
     return { joints: state.joints.slice(), members: state.members.slice() };
   }
 
-  function hitNode(p) {
+  function hitNode(p, radius) {
     var list = nodes();
-    var best = -1, bestD = NODE_HIT;
+    var best = -1, bestD = radius || NODE_HIT;
     for (var i = 0; i < list.length; i++) {
       var d = Math.hypot(list[i].x - p.x, list[i].y - p.y);
       if (d < bestD) { bestD = d; best = i; }
@@ -149,16 +164,32 @@
     state.flash = { text: text, until: performance.now() + 1600 };
   }
 
+  // Call before every change to the design.
+  function remember() {
+    state.history.push(design());
+    if (state.history.length > 100) state.history.shift();
+  }
+
+  function undo() {
+    var last = state.history.pop();
+    if (!last) return;
+    state.joints = last.joints;
+    state.members = last.members;
+    refreshHud();
+  }
+
   function placeJoint(p) {
     var lv = state.level;
     if (p.y < TOP_LIMIT || p.y > lv.bankY) return flash('Joints go between the top margin and the deck.');
     if (p.x < lv.leftX - 80 || p.x > lv.rightX + 80) return flash('Build closer to the river.');
     if (hitNode(p) >= 0) return;
+    remember();
     state.joints.push(p);
   }
 
   function removeNode(idx) {
     if (idx < 2) return;
+    remember();
     state.members = state.members.filter(function (m) { return m.a !== idx && m.b !== idx; });
     state.members = state.members.map(function (m) {
       return {
@@ -179,32 +210,36 @@
     var list = nodes();
     var len = Math.hypot(list[b].x - list[a].x, list[b].y - list[a].y);
     if (len < MIN_MEMBER) return;
+    if (len > P.MAX_MEMBER) return flash('That beam is too long. Add a joint in between.');
     var cost = len * P.MATERIALS[state.mat].costPerPx;
     if (cost > remaining() + 1e-9) return flash('Not enough budget for that member.');
+    remember();
     state.members.push({ a: a, b: b, mat: state.mat });
   }
 
   function removeMember(idx) {
+    remember();
     state.members.splice(idx, 1);
   }
 
   // ---------- input ----------
   canvas.addEventListener('pointerdown', function (e) {
-    if (state.screen !== 'build') return;
+    if (state.screen !== 'build' || state.pointer) return;
     canvas.setPointerCapture(e.pointerId);
     var p = toWorld(e);
-    var n = hitNode(p);
-    state.pointer = { start: p, cur: p, moved: false };
-    if (n >= 0) {
-      state.drag = { from: n };
-    } else {
+    var reach = e.pointerType === 'mouse' ? NODE_HIT : TOUCH_HIT;
+    var n = hitNode(p, reach);
+    state.pointer = { id: e.pointerId, start: p, cur: p, moved: false, reach: reach };
+    if (n >= 0) state.drag = { from: n };
+    // A tap only counts as "on the joint" when it is close; otherwise it is a member or an empty spot.
+    if (hitNode(p) < 0) {
       var m = hitMember(p);
       state.pending = m >= 0 ? { kind: 'member', idx: m } : { kind: 'empty', at: snap(p) };
     }
   });
 
   canvas.addEventListener('pointermove', function (e) {
-    if (!state.pointer) return;
+    if (!state.pointer || e.pointerId !== state.pointer.id) return;
     var p = toWorld(e);
     state.pointer.cur = p;
     if (Math.hypot(p.x - state.pointer.start.x, p.y - state.pointer.start.y) > 8) {
@@ -213,21 +248,19 @@
   });
 
   canvas.addEventListener('pointerup', function (e) {
-    if (state.screen !== 'build' || !state.pointer) return;
+    if (state.screen !== 'build' || !state.pointer || e.pointerId !== state.pointer.id) return;
     var p = toWorld(e);
     var moved = state.pointer.moved;
-    if (state.drag) {
-      if (moved) {
-        var target = hitNode(p);
+    if (moved) {
+      if (state.drag) {
+        var target = hitNode(p, state.pointer.reach);
         if (target >= 0 && target !== state.drag.from) addMember(state.drag.from, target);
-      } else if (state.drag.from >= 2) {
-        removeNode(state.drag.from);
       }
     } else if (state.pending) {
-      if (!moved) {
-        if (state.pending.kind === 'member') removeMember(state.pending.idx);
-        else placeJoint(state.pending.at);
-      }
+      if (state.pending.kind === 'member') removeMember(state.pending.idx);
+      else placeJoint(state.pending.at);
+    } else if (state.drag) {
+      removeNode(state.drag.from);
     }
     state.drag = null;
     state.pending = null;
@@ -245,7 +278,10 @@
     state.mat = state.mat === 'wood' ? 'steel' : 'wood';
     refreshHud();
   });
+  ui.undoBtn.addEventListener('click', undo);
   ui.clearBtn.addEventListener('click', function () {
+    if (!state.joints.length && !state.members.length) return;
+    remember();
     state.joints = [];
     state.members = [];
     refreshHud();
@@ -258,7 +294,10 @@
     if (!lv) return;
     ui.levelName.textContent = lv.id + '. ' + lv.name;
     var left = Math.max(0, remaining());
+    ui.clearBtn.disabled = false;
+    ui.matBtn.disabled = false;
     ui.budget.textContent = 'Budget ' + left.toFixed(1) + ' / ' + lv.budget;
+    ui.undoBtn.disabled = !state.history.length;
     ui.matBtn.textContent = P.MATERIALS[state.mat].label;
     ui.matBtn.setAttribute('aria-pressed', state.mat === 'steel' ? 'true' : 'false');
   }
@@ -266,7 +305,10 @@
   // ---------- screens ----------
   function showMenu() {
     state.screen = 'menu';
-    state.sim = null;
+    state.level = MENU_LEVEL;
+    state.sim = P.createSim(MENU_LEVEL, MENU_LEVEL.reference);
+    state.acc = 0;
+    resize();
     ui.result.hidden = true;
     ui.build.hidden = true;
     ui.menu.hidden = false;
@@ -291,6 +333,7 @@
     state.level = lv;
     state.joints = [];
     state.members = [];
+    state.history = [];
     state.mat = 'wood';
     state.sim = null;
     state.screen = 'build';
@@ -298,6 +341,7 @@
     ui.result.hidden = true;
     ui.build.hidden = false;
     ui.testBtn.disabled = false;
+    resize();
     refreshHud();
   }
 
@@ -308,7 +352,13 @@
     state.drag = null;
     state.pending = null;
     ui.testBtn.disabled = true;
-    ui.message.textContent = '';
+    ui.undoBtn.disabled = true;
+    ui.clearBtn.disabled = true;
+    ui.matBtn.disabled = true;
+    ui.result.hidden = true;
+    ui.message.hidden = true;
+    state.flash = null;
+    state.acc = 0;
   }
 
   function finishTest() {
@@ -351,30 +401,32 @@
   }
 
   function drawSky(t) {
-    var g = ctx.createLinearGradient(0, 0, 0, 380);
+    var g = ctx.createLinearGradient(0, state.view.y0, 0, 400);
     g.addColorStop(0, '#7fc4ea');
     g.addColorStop(0.7, '#d8eefb');
     g.addColorStop(1, '#f4faf2');
+    var v = state.view;
     ctx.fillStyle = g;
-    ctx.fillRect(0, 0, W, H);
+    ctx.fillRect(v.x0, v.y0, v.x1 - v.x0, v.y1 - v.y0);
 
     // sun with soft halo
-    var sun = ctx.createRadialGradient(840, 100, 10, 840, 100, 120);
+    var sx = v.x1 - 150, sy = v.y0 + 75;
+    var sun = ctx.createRadialGradient(sx, sy, 8, sx, sy, 90);
     sun.addColorStop(0, 'rgba(255,246,200,0.95)');
     sun.addColorStop(0.35, 'rgba(255,240,190,0.35)');
     sun.addColorStop(1, 'rgba(255,240,190,0)');
     ctx.fillStyle = sun;
-    ctx.fillRect(700, 0, 300, 240);
+    ctx.fillRect(sx - 90, sy - 90, 180, 180);
     ctx.fillStyle = '#fff4c7';
     ctx.beginPath();
-    ctx.arc(840, 100, 34, 0, Math.PI * 2);
+    ctx.arc(sx, sy, 22, 0, Math.PI * 2);
     ctx.fill();
 
     // clouds drift slowly
     for (var c = 0; c < 5; c++) {
-      var cx = ((rng(c + 1) * 1400 + t * (6 + c * 2)) % 1300) - 150;
-      var cy = 60 + rng(c + 9) * 90;
-      drawCloud(cx, cy, 0.7 + rng(c + 3) * 0.6);
+      var cx = ((rng(c + 1) * 1400 + t * (6 + c * 2)) % (v.x1 - v.x0 + 200)) + v.x0 - 100;
+      var cy = v.y0 + 35 + rng(c + 9) * 60;
+      drawCloud(cx, cy, 0.45 + rng(c + 3) * 0.4);
     }
   }
 
@@ -389,32 +441,36 @@
   }
 
   function drawRange(base, amp, color, seed) {
+    var v = state.view;
+    var start = Math.floor(v.x0 / 10) * 10;
     ctx.fillStyle = color;
     ctx.beginPath();
-    ctx.moveTo(0, H);
-    for (var x = 0; x <= W; x += 10) {
+    ctx.moveTo(start, v.y1);
+    for (var x = start; x < v.x1 + 10; x += 10) {
       var y = base - amp * (0.5 + 0.5 * Math.sin(x * 0.013 + seed) * Math.cos(x * 0.004 + seed * 2));
       ctx.lineTo(x, y);
     }
-    ctx.lineTo(W, H);
+    ctx.lineTo(v.x1 + 10, v.y1);
     ctx.fill();
   }
 
   function drawWater(t) {
     var lv = state.level;
-    var g = ctx.createLinearGradient(0, P.WATER_Y, 0, H);
+    var g = ctx.createLinearGradient(0, P.WATER_Y, 0, state.view.y1);
     g.addColorStop(0, '#49b0d6');
     g.addColorStop(1, '#23729a');
     ctx.fillStyle = g;
-    ctx.fillRect(0, P.WATER_Y, W, H - P.WATER_Y);
+    var v = state.view;
+    var start = Math.floor(v.x0 / 12) * 12;
+    ctx.fillRect(v.x0, P.WATER_Y, v.x1 - v.x0, v.y1 - P.WATER_Y);
     ctx.strokeStyle = 'rgba(255,255,255,0.22)';
     ctx.lineWidth = 2;
     for (var row = 0; row < 4; row++) {
       var y = P.WATER_Y + 12 + row * 22;
       ctx.beginPath();
-      for (var x = 0; x <= W; x += 12) {
+      for (var x = start; x < v.x1 + 12; x += 12) {
         var wy = y + Math.sin(x * 0.05 + t * 2 + row) * 2.2;
-        if (x === 0) ctx.moveTo(x, wy); else ctx.lineTo(x, wy);
+        if (x === start) ctx.moveTo(x, wy); else ctx.lineTo(x, wy);
       }
       ctx.stroke();
     }
@@ -426,7 +482,8 @@
   function drawBank(x0, x1, edgeX, dir, t) {
     var lv = state.level;
     var top = lv.bankY;
-    var rock = ctx.createLinearGradient(0, top, 0, H);
+    var bottom = state.view.y1;
+    var rock = ctx.createLinearGradient(0, top, 0, bottom);
     rock.addColorStop(0, '#9b8a74');
     rock.addColorStop(0.5, '#7f6e5c');
     rock.addColorStop(1, '#5d5044');
@@ -434,8 +491,8 @@
     ctx.beginPath();
     ctx.moveTo(x0, top + 14);
     ctx.lineTo(x1, top + 14);
-    ctx.lineTo(x1, H);
-    ctx.lineTo(x0, H);
+    ctx.lineTo(x1, bottom);
+    ctx.lineTo(x0, bottom);
     ctx.closePath();
     ctx.fill();
     // strata
@@ -453,7 +510,7 @@
     ctx.lineWidth = 3;
     ctx.beginPath();
     var edge = dir < 0 ? edgeX + 2 : edgeX - 2;
-    for (var fy = P.WATER_Y + 2; fy < H; fy += 26) {
+    for (var fy = P.WATER_Y + 2; fy < bottom; fy += 26) {
       var fx = edge + Math.sin(fy * 0.2 + t * 3) * 2;
       ctx.moveTo(fx, fy);
       ctx.lineTo(fx + (dir < 0 ? 4 : -4), fy + 6);
@@ -472,7 +529,7 @@
     ctx.fillRect(x0, top + 10, x1 - x0, 4);
     // trees behind the lip
     for (var i = 0; i < 3; i++) {
-      var tx = x0 + 30 + i * 56 + rng(i + x0) * 12;
+      var tx = Math.max(x0, 0) + 30 + i * 56 + rng(i + edgeX) * 12;
       if (tx > x1 - 10) continue;
       ctx.fillStyle = '#6b4d33';
       ctx.fillRect(tx - 2, top - 26, 4, 26);
@@ -486,11 +543,11 @@
   function drawScene(t) {
     var lv = state.level;
     drawSky(t);
-    drawRange(330, 170, '#b6d3e6', 1.3);
-    drawRange(372, 120, '#8fb9a6', 2.1);
+    drawRange(385, 95, '#b6d3e6', 1.3);
+    drawRange(415, 70, '#8fb9a6', 2.1);
     drawWater(t);
-    drawBank(0, lv.leftX + 2, lv.leftX, -1, t);
-    drawBank(lv.rightX - 2, W, lv.rightX, 1, t);
+    drawBank(state.view.x0, lv.leftX + 2, lv.leftX, -1, t);
+    drawBank(lv.rightX - 2, state.view.x1, lv.rightX, 1, t);
     drawBridgeDeckShadow();
   }
 
@@ -572,12 +629,14 @@
     ctx.stroke();
   }
 
+  var ROAD_TOP = 4;   // half a beam: wheels stand on the member, not on its centre line
   var CAR_COLORS = ['#e0a33b', '#c9513f', '#4f8fbf', '#7aa95c'];
 
   // Each vehicle has its own silhouette; origin is the centre of the deck contact.
-  function drawVehicle(type, x, y, color) {
+  function drawVehicle(type, x, y, angle, color) {
     ctx.save();
     ctx.translate(x, y);
+    ctx.rotate(angle);
     var v = L.VEHICLES[type];
     var hw = v.length / 2;
     ctx.fillStyle = 'rgba(0,0,0,0.18)';
@@ -647,8 +706,8 @@
   function drawBuildHelpers() {
     var lv = state.level;
     ctx.fillStyle = 'rgba(255,255,255,0.35)';
-    for (var x = lv.leftX - 80; x <= lv.rightX + 80; x += 20) {
-      for (var y = TOP_LIMIT; y <= lv.bankY; y += 20) {
+    for (var x = lv.leftX - 80; x <= lv.rightX + 80; x += GRID) {
+      for (var y = TOP_LIMIT; y <= lv.bankY; y += GRID) {
         ctx.fillRect(x - 1, y - 1, 2, 2);
       }
     }
@@ -665,7 +724,7 @@
     var lv = state.level;
     ctx.setTransform(state.dpr * state.scale, 0, 0, state.dpr * state.scale,
       state.dpr * state.ox, state.dpr * state.oy);
-    ctx.clearRect(0, 0, W, H);
+    ctx.clearRect(state.view.x0, state.view.y0, state.view.x1 - state.view.x0, state.view.y1 - state.view.y0);
     if (!lv) return;
     drawScene(t);
 
@@ -681,16 +740,17 @@
       if (state.drag && state.pointer && state.pointer.moved) {
         var from = list[state.drag.from];
         var to = state.pointer.cur;
-        drawBeam(from, to, state.mat, 0, true);
+        var tooLong = Math.hypot(to.x - from.x, to.y - from.y) > P.MAX_MEMBER + GRID / 2;
+        drawBeam(from, to, state.mat, tooLong ? 1 : 0, true);
       }
-      if (state.pending && state.pending.kind === 'empty' && state.pointer) {
+      if (state.pending && state.pending.kind === 'empty' && state.pointer && !state.pointer.moved) {
         var s = snap(state.pointer.cur);
         ctx.fillStyle = 'rgba(255,255,255,0.8)';
         ctx.beginPath();
         ctx.arc(s.x, s.y, 3, 0, Math.PI * 2);
         ctx.fill();
       }
-    } else if (state.screen === 'test' && state.sim) {
+    } else if (state.sim) {
       drawTestScene(state.sim);
     }
     drawFlash(t);
@@ -720,11 +780,7 @@
       drawJoint(n, i < 2);
     });
     s.cars.forEach(function (c, i) {
-      if (c.arrived || c.x < s.level.leftX - 60) return;
-      var y = s.level.bankY - 14;
-      if (c.node >= 0) y = s.nodes[c.node].y - 14;
-      if (c.x < s.level.leftX || c.x > s.level.rightX) y = s.level.bankY - 14;
-      drawVehicle(c.type, c.x, y, CAR_COLORS[i % CAR_COLORS.length]);
+      drawVehicle(c.type, c.x, c.y - ROAD_TOP, c.angle, CAR_COLORS[i % CAR_COLORS.length]);
     });
   }
 
@@ -743,9 +799,17 @@
     state.lastFrame = t;
     state.t += dt;
 
-    if (state.screen === 'test' && state.sim) {
-      P.stepFrame(state.sim);
-      if (state.sim.status !== 'running') finishTest();
+    if (state.sim && !(state.screen === 'test' && !ui.result.hidden)) {
+      // Fixed simulation rate, so 120 Hz screens do not run at double speed.
+      state.acc += dt;
+      while (state.acc >= P.FRAME - 1e-6 && state.sim.status === 'running') {
+        P.stepFrame(state.sim);
+        state.acc -= P.FRAME;
+      }
+      if (state.sim.status !== 'running') {
+        if (state.screen === 'test') finishTest();
+        else state.sim = P.createSim(MENU_LEVEL, MENU_LEVEL.reference);
+      }
     }
     if (state.screen === 'build') {
       if (state.flash && performance.now() > state.flash.until) {
@@ -760,7 +824,10 @@
   }
 
   window.addEventListener('resize', resize);
-  resize();
+  // Screen position of a world point, for the browser playtest.
+  window.bridgecraftToScreen = function (p) {
+    return { x: p.x * state.scale + state.ox, y: p.y * state.scale + state.oy };
+  };
   showMenu();
   requestAnimationFrame(frame);
 

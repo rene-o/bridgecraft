@@ -36,22 +36,27 @@
     return lvl;
   }
 
+  // The player's joint grid; reference bridges use it too, so every one can be built by hand.
+  var GRID = 20;
+
   // Warren-style truss: bottom chord on the deck, top chord above it.
+  // ref.mat is the chord material, ref.web the uprights and diagonals (same as mat if left out).
   function referenceDesign(lvl) {
     var ref = lvl.ref;
     var n = ref.panels;
     var w = (lvl.rightX - lvl.leftX) / n;
+    function gridX(i) { return Math.round((lvl.leftX + i * w) / GRID) * GRID; }
     var joints = [];
     var B = [0];
     var T = [null];
     var i;
     for (i = 1; i < n; i++) {
-      joints.push({ x: lvl.leftX + i * w, y: lvl.bankY });
+      joints.push({ x: gridX(i), y: lvl.bankY });
       B[i] = joints.length + 1;
     }
     B[n] = 1;
     for (i = 1; i < n; i++) {
-      joints.push({ x: lvl.leftX + i * w, y: lvl.bankY - ref.depth });
+      joints.push({ x: gridX(i), y: lvl.bankY - ref.depth });
       T[i] = joints.length + 1;
     }
     T[0] = null;
@@ -59,40 +64,41 @@
 
     var members = [];
     var mat = ref.mat;
+    var web = ref.web || mat;
     for (i = 0; i < n; i++) members.push({ a: B[i], b: B[i + 1], mat: mat });
     for (i = 1; i < n - 1; i++) members.push({ a: T[i], b: T[i + 1], mat: mat });
-    for (i = 1; i < n; i++) members.push({ a: B[i], b: T[i], mat: mat });
+    for (i = 1; i < n; i++) members.push({ a: B[i], b: T[i], mat: web });
     for (i = 0; i < n; i++) {
-      if (T[i + 1] != null) members.push({ a: B[i], b: T[i + 1], mat: mat });
-      if (T[i] != null) members.push({ a: T[i], b: B[i + 1], mat: mat });
+      if (T[i + 1] != null) members.push({ a: B[i], b: T[i + 1], mat: web });
+      if (T[i] != null) members.push({ a: T[i], b: B[i + 1], mat: web });
     }
     return { joints: joints, members: members };
   }
 
   var LEVELS = [
-    level(1, 'First crossing', 140, [vehicle('car', 70, 0)], { panels: 2, depth: 60, mat: 'wood' }),
-    level(2, 'A little longer', 200, [vehicle('car', 70, 0)], { panels: 3, depth: 70, mat: 'wood' }),
-    level(3, 'Two cars', 220, [
+    level(1, 'First crossing', 140, [vehicle('car', 70, 0)], { panels: 2, depth: 40, mat: 'wood' }, 1.5),
+    level(2, 'A little longer', 220, [vehicle('car', 70, 0)], { panels: 3, depth: 60, mat: 'wood' }, 1.5),
+    level(3, 'Two cars', 240, [
       vehicle('car', 70, 0),
       vehicle('tractor', 60, 2)
-    ], { panels: 3, depth: 80, mat: 'wood' }),
-    level(4, 'Heavier cargo', 250, [vehicle('bus', 55, 0)], { panels: 4, depth: 120, mat: 'wood' }),
-    level(5, 'Wider river', 280, [vehicle('car', 70, 0)], { panels: 4, depth: 90, mat: 'steel' }),
+    ], { panels: 3, depth: 60, mat: 'wood' }, 1.5),
+    level(4, 'Heavier cargo', 260, [vehicle('bus', 55, 0)], { panels: 3, depth: 60, mat: 'wood' }, 1.5),
+    level(5, 'Wider river', 280, [vehicle('car', 70, 0)], { panels: 3, depth: 60, mat: 'wood' }),
     level(6, 'Steady convoy', 300, [
       vehicle('bus', 55, 0),
       vehicle('car', 60, 1.5),
       vehicle('tractor', 50, 3)
-    ], { panels: 4, depth: 100, mat: 'steel' }),
-    level(7, 'Long reach', 340, [vehicle('bus', 55, 0)], { panels: 5, depth: 100, mat: 'steel' }),
-    level(8, 'Heavy truck', 360, [vehicle('truck', 45, 0)], { panels: 5, depth: 110, mat: 'steel' }),
+    ], { panels: 3, depth: 60, mat: 'wood', web: 'steel' }),
+    level(7, 'Long reach', 340, [vehicle('bus', 55, 0)], { panels: 4, depth: 40, mat: 'steel' }),
+    level(8, 'Heavy truck', 360, [vehicle('truck', 45, 0)], { panels: 4, depth: 40, mat: 'steel' }),
     level(9, 'Quick traffic', 380, [
       vehicle('car', 85, 0),
       vehicle('car', 85, 1)
-    ], { panels: 6, depth: 110, mat: 'steel' }),
+    ], { panels: 4, depth: 40, mat: 'steel' }),
     level(10, 'The big one', 420, [
       vehicle('bus', 55, 0),
       vehicle('truck', 45, 2)
-    ], { panels: 6, depth: 120, mat: 'steel' })
+    ], { panels: 5, depth: 40, mat: 'steel' })
   ];
 
   var Phys = root.Physics;
@@ -106,6 +112,7 @@
     LEVELS: LEVELS,
     referenceDesign: referenceDesign,
     BANK_Y: BANK_Y,
+    GRID: GRID,
     LEFT_X: LEFT_X,
     VEHICLES: VEHICLES
   };

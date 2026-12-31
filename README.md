@@ -10,8 +10,9 @@ To add it to your iPhone home screen: Safari, Share, Add to Home Screen.
 ## How to play
 
 - Tap an empty spot to place a joint. Drag from one joint to another to build a member.
-- Tap a joint (without dragging) to remove it. Tap a member to remove it.
+- Tap a joint (without dragging) to remove it. Tap a member to remove it. Undo takes back the last change.
 - Choose wood or steel. Steel is stronger but costs more.
+- A beam has a maximum length. Vehicles drive on beams that are not too steep, so keep the road connected from bank to bank.
 - Press Test. Vehicles drive from the left bank to the right bank. Every vehicle must cross.
 
 ## Layout
@@ -19,7 +20,8 @@ To add it to your iPhone home screen: Safari, Share, Add to Home Screen.
 - `src/physics.js` the truss solver (position-based, breaks members over capacity)
 - `src/levels.js` the level list and reference designs used by the tests
 - `src/game.js` rendering, input and screens
-- `test/verify.js` checks that every level's reference bridge passes
+- `test/verify.js` checks that every level's reference bridge passes, fits the budget and can be built by hand
+- `test/playtest.py` builds and tests every level in a real browser
 
 ## Test
 

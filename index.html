@@ -9,7 +9,7 @@
   <meta name="theme-color" content="#7fc4ea">
   <title>Bridgecraft</title>
   <link rel="manifest" href="manifest.json">
-  <link rel="apple-touch-icon" href="icon.svg">
+  <link rel="apple-touch-icon" href="icon-180.png">
   <style>
     html, body { margin: 0; height: 100%; overflow: hidden; background: #7fc4ea;
       font-family: -apple-system, system-ui, "Segoe UI", Roboto, sans-serif; color: #1d2a33;
@@ -19,17 +19,27 @@
     .panel { position: fixed; inset: 0; display: flex; flex-direction: column; align-items: center;
       justify-content: center; gap: 18px; padding: 24px; box-sizing: border-box; pointer-events: none; }
     .panel > * { pointer-events: auto; }
-    h1 { margin: 0; font-size: 34px; letter-spacing: 0.5px; color: #fff; text-shadow: 0 2px 0 rgba(0,0,0,0.15); }
-    .subtitle { margin: 0; color: #ffffffdd; font-size: 15px; }
-    #levels { display: grid; grid-template-columns: repeat(5, 64px); gap: 12px; }
-    .level-btn { width: 64px; height: 64px; border-radius: 14px; border: 0; background: #fff8e8;
+    h1 { margin: 0; font-size: 34px; letter-spacing: 0.5px; color: #fff; text-shadow: 0 2px 0 rgba(20,50,70,0.35); }
+    .subtitle { margin: -10px 0 0; color: #fff; font-size: 15px; background: rgba(20,50,70,0.45); padding: 4px 12px; border-radius: 999px; }
+    #levels { display: grid; grid-template-columns: repeat(5, 56px); gap: 10px; }
+    /* Wide screens: title on top, levels in one row below, the bridge visible in between. */
+    @media (min-width: 660px) {
+      #menu { justify-content: flex-start; padding-top: 28px; padding-bottom: max(18px, env(safe-area-inset-bottom)); }
+      #levels { grid-template-columns: repeat(10, 56px); margin-top: auto; }
+    }
+    #rotate { display: none; }
+    @media (orientation: portrait) and (max-width: 500px) {
+      #rotate { position: fixed; inset: 0; z-index: 10; display: flex; align-items: center; justify-content: center;
+        padding: 30px; background: #7fc4ea; color: #fff; font-size: 22px; font-weight: 700; text-align: center; }
+    }
+    .level-btn { width: 56px; height: 56px; border-radius: 14px; border: 0; background: #fff8e8;
       font-size: 22px; font-weight: 700; color: #2d4a3a; box-shadow: 0 4px 0 #b9a77e; cursor: pointer; }
     .level-btn.done { background: #e4f6d8; box-shadow: 0 4px 0 #8fb36f; }
     .level-btn:disabled { background: #d9d3c4; color: #8f887a; box-shadow: 0 4px 0 #a79f8c; cursor: default; }
     #top { position: fixed; top: env(safe-area-inset-top, 0); left: 0; right: 0; display: flex;
-      justify-content: space-between; align-items: center; padding: 10px 14px; gap: 10px; pointer-events: none; }
+      justify-content: space-between; align-items: center; padding: 10px max(14px, env(safe-area-inset-right)) 10px max(14px, env(safe-area-inset-left)); gap: 10px; pointer-events: none; }
     #top > * { pointer-events: auto; }
-    #level-name { font-weight: 700; font-size: 17px; color: #fff; text-shadow: 0 1px 2px rgba(0,0,0,0.35); }
+    #level-name { font-weight: 700; font-size: 15px; color: #fff; background: rgba(20,50,70,0.45); padding: 4px 12px; border-radius: 999px; }
     #budget { font-size: 14px; color: #fff; background: rgba(20,50,70,0.45); padding: 4px 10px; border-radius: 999px; }
     #bottom { position: fixed; bottom: env(safe-area-inset-bottom, 0); left: 0; right: 0; display: flex;
       justify-content: center; gap: 10px; padding: 12px; pointer-events: none; }
@@ -67,6 +77,7 @@
     <div id="bottom">
       <button id="menu-btn" class="pill" type="button">Levels</button>
       <button id="mat-btn" class="pill" type="button" aria-pressed="false">Wood</button>
+      <button id="undo-btn" class="pill" type="button">Undo</button>
       <button id="clear-btn" class="pill" type="button">Clear</button>
       <button id="test-btn" class="pill primary" type="button">Test</button>
     </div>
@@ -82,6 +93,8 @@
       </div>
     </div>
   </div>
+
+  <div id="rotate">Turn your phone sideways to build.</div>
 
   <script src="src/physics.js"></script>
   <script src="src/levels.js"></script>

@@ -1,5 +1,5 @@
-const CACHE = 'bridgecraft-v1';
-const ASSETS = ['./', './index.html', './manifest.json', './icon.svg', './src/physics.js', './src/levels.js', './src/game.js'];
+const CACHE = 'bridgecraft-v2';
+const ASSETS = ['./', './index.html', './manifest.json', './icon.svg', './icon-180.png', './icon-512.png', './src/physics.js', './src/levels.js', './src/game.js'];
 self.addEventListener('install', (e) => {
   e.waitUntil(caches.open(CACHE).then((c) => c.addAll(ASSETS)));
   self.skipWaiting();
