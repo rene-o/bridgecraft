@@ -242,15 +242,38 @@
     return p.x >= state.level.rightX && p.y > state.level.rightY;
   }
 
-  function placeJoint(p) {
+  // Why no joint can go at p, or null when it can.
+  function spotProblem(p) {
     var lv = state.level;
-    if (p.y < TOP_LIMIT || p.y > lv.bankY) return flash('Joints go between the top margin and the deck.');
-    if (p.x < lv.leftX - 80 || p.x > lv.rightX + 80) return flash('Build closer to the river.');
-    if (inRock(p)) return flash('That is solid rock.');
+    if (p.y < TOP_LIMIT || p.y > lv.bankY) return 'Joints go between the top margin and the deck.';
+    if (p.x < lv.leftX - 80 || p.x > lv.rightX + 80) return 'Build closer to the river.';
+    if (inRock(p)) return 'That is solid rock.';
+    return null;
+  }
+
+  function placeJoint(p) {
+    var problem = spotProblem(p);
+    if (problem) return flash(problem);
     if (hitNode(p) >= 0) return;
     remember();
     Snd.play('joint');
     state.joints.push(p);
+  }
+
+  // Where a beam dragged to p would end: an existing joint, or a new one on the grid.
+  function dragEnd(p) {
+    var node = hitNode(p, state.pointer.join);
+    return node >= 0 ? { node: node, at: nodes()[node] } : { node: -1, at: snap(p) };
+  }
+
+  // Joint and beam in one go, and one step for undo.
+  function addJointAndMember(from, p) {
+    var problem = spotProblem(p) || memberProblem(nodes()[from], p);
+    if (problem) return flash(problem);
+    remember();
+    Snd.play('beam');
+    state.joints.push(p);
+    state.members.push({ a: from, b: state.joints.length + 1, mat: state.mat });
   }
 
   function removeNode(idx) {
@@ -268,6 +291,14 @@
     state.joints.splice(idx - 2, 1);
   }
 
+  // Why no beam can go between two points, or null when it can.
+  function memberProblem(p, q) {
+    var len = Math.hypot(q.x - p.x, q.y - p.y);
+    if (len > P.MAX_MEMBER) return 'That beam is too long. Add a joint in between.';
+    if (len * P.MATERIALS[state.mat].costPerPx > remaining() + 1e-9) return 'Not enough budget for that beam.';
+    return null;
+  }
+
   function addMember(a, b) {
     if (a === b) return;
     var same = state.members.some(function (m) {
@@ -275,11 +306,9 @@
     });
     if (same) return;
     var list = nodes();
-    var len = Math.hypot(list[b].x - list[a].x, list[b].y - list[a].y);
-    if (len < MIN_MEMBER) return;
-    if (len > P.MAX_MEMBER) return flash('That beam is too long. Add a joint in between.');
-    var cost = len * P.MATERIALS[state.mat].costPerPx;
-    if (cost > remaining() + 1e-9) return flash('Not enough budget for that member.');
+    if (Math.hypot(list[b].x - list[a].x, list[b].y - list[a].y) < MIN_MEMBER) return;
+    var problem = memberProblem(list[a], list[b]);
+    if (problem) return flash(problem);
     remember();
     Snd.play('beam');
     state.members.push({ a: a, b: b, mat: state.mat });
@@ -319,7 +348,10 @@
     var lim = limits();
     var reach = e.pointerType === 'mouse' ? lim.node : lim.touch;
     var n = hitNode(p, reach);
-    state.pointer = { id: e.pointerId, start: p, cur: p, moved: false, reach: reach, sx: e.clientX, sy: e.clientY };
+    state.pointer = {
+      id: e.pointerId, start: p, cur: p, moved: false, sx: e.clientX, sy: e.clientY,
+      join: Math.min(reach, 18)   // below one grid step, so the spot next to a joint stays free
+    };
     if (n >= 0) state.drag = { from: n };
     // A tap only counts as "on the joint" when it is close; otherwise it is a member or an empty spot.
     if (hitNode(p) < 0) {
@@ -362,8 +394,9 @@
     var p = toWorld(e);
     if (state.pointer.moved) {
       if (state.drag) {
-        var target = hitNode(p, state.pointer.reach);
-        if (target >= 0 && target !== state.drag.from) addMember(state.drag.from, target);
+        var end = dragEnd(p);
+        if (end.node < 0) addJointAndMember(state.drag.from, end.at);
+        else addMember(state.drag.from, end.node);
       }
     } else if (state.pending) {
       if (state.pending.kind === 'member') removeMember(state.pending.idx);
@@ -432,6 +465,7 @@
 
   // ---------- screens ----------
   function showMenu() {
+    if (state.newVersion) return location.reload();
     state.screen = 'menu';
     state.level = MENU_LEVEL;
     state.sim = P.createSim(MENU_LEVEL, MENU_LEVEL.reference);
@@ -997,20 +1031,20 @@
       // rubber-band preview
       if (state.drag && state.pointer && state.pointer.moved) {
         var from = list[state.drag.from];
-        var to = state.pointer.cur;
-        var tooLong = Math.hypot(to.x - from.x, to.y - from.y) > P.MAX_MEMBER + GRID / 2;
-        // Rings around the joints this beam will connect; a finger hides the joint itself.
-        var end = hitNode(to, state.pointer.reach);
-        if (end >= 0 && end !== state.drag.from) to = list[end];
-        else end = -1;
-        drawBeam(from, to, state.mat, tooLong ? 1 : 0, true);
-        ctx.strokeStyle = '#ffffff';
-        ctx.lineWidth = 3;
-        [from].concat(end >= 0 ? [list[end]] : []).forEach(function (q) {
-          ctx.beginPath();
-          ctx.arc(q.x, q.y, 13, 0, Math.PI * 2);
-          ctx.stroke();
-        });
+        // The beam as it will be built, with rings where it connects; a finger hides the spot itself.
+        var end = dragEnd(state.pointer.cur);
+        if (end.node !== state.drag.from) {
+          var bad = memberProblem(from, end.at) || (end.node < 0 && spotProblem(end.at));
+          drawBeam(from, end.at, state.mat, bad ? 1 : 0, true);
+          if (end.node < 0 && !bad) drawJoint(end.at, false);
+          ctx.strokeStyle = bad ? '#d8392b' : '#ffffff';
+          ctx.lineWidth = 3;
+          [from, end.at].forEach(function (q) {
+            ctx.beginPath();
+            ctx.arc(q.x, q.y, 13, 0, Math.PI * 2);
+            ctx.stroke();
+          });
+        }
       }
       if (state.pending && state.pending.kind === 'empty' && state.pointer && !state.pointer.moved) {
         var s = snap(state.pointer.cur);
@@ -1135,6 +1169,18 @@
   requestAnimationFrame(frame);
 
   if ('serviceWorker' in navigator && location.protocol.indexOf('http') === 0) {
-    navigator.serviceWorker.register('sw.js').catch(function () { /* offline is optional */ });
+    // A new version replaces the old one right away on the menu, and never in the middle of building.
+    var hadVersion = !!navigator.serviceWorker.controller;
+    navigator.serviceWorker.addEventListener('controllerchange', function () {
+      if (!hadVersion) { hadVersion = true; return; }
+      state.newVersion = true;
+      if (state.screen === 'menu') location.reload();
+    });
+    navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).then(function (reg) {
+      // A home-screen app is mostly resumed, not reloaded, so look again then.
+      document.addEventListener('visibilitychange', function () {
+        if (!document.hidden) reg.update().catch(function () { /* offline */ });
+      });
+    }).catch(function () { /* offline is optional */ });
   }
 })();

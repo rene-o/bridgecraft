@@ -22,12 +22,14 @@ const engine = process.argv[3] || 'chromium';
 const only = process.argv[4] ? process.argv[4].split(',').map(Number) : null;
 const failures = [];
 
-function serve() {
+// changes: text replacements per file, to imitate a new version. Cached for a while, like GitHub Pages.
+function serve(changes = {}) {
   const srv = http.createServer((req, res) => {
-    const file = path.join(ROOT, decodeURIComponent(req.url.split('?')[0]));
+    const file = path.join(ROOT, decodeURIComponent(req.url.split('?')[0]).replace(/\/$/, '/index.html'));
     if (!file.startsWith(ROOT) || !fs.existsSync(file) || fs.statSync(file).isDirectory()) { res.writeHead(404); return res.end(); }
-    res.writeHead(200, { 'Content-Type': TYPES[path.extname(file)] || 'text/plain' });
-    res.end(fs.readFileSync(file));
+    res.writeHead(200, { 'Content-Type': TYPES[path.extname(file)] || 'text/plain', 'Cache-Control': 'max-age=600' });
+    const change = changes[path.basename(file)];
+    res.end(change ? fs.readFileSync(file, 'utf8').replace(change[0], change[1]) : fs.readFileSync(file));
   });
   return new Promise((ok) => srv.listen(0, '127.0.0.1', () => ok(srv)));
 }
@@ -252,7 +254,70 @@ async function play(page, cdp, lv, tag = '') {
     console.log(`${engine} L3 built upright while zoomed in: ${title}`);
     await page.context().close();
   }
+  // Level 1 with four drags and no taps; undo takes back joint and beam together.
+  async function dragJob() {
+    const page = await open(browser, url, UPRIGHT, 0);
+    const cdp = await page.context().newCDPSession(page);
+    await page.click('.level-btn:nth-child(1)');
+    const drag = async (ax, ay, bx, by) => {
+      const [a, b] = await page.evaluate((ps) => ps.map(bridgecraftToScreen), [{ x: ax, y: ay }, { x: bx, y: by }]);
+      await touch(cdp, [[a], [{ x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 }], [b]]);
+    };
+    const count = () => page.evaluate(() => { const d = bridgecraftDesign(); return d.joints.length + '/' + d.members.length; });
+    const expect = async (want, what) => { const got = await count(); if (got !== want) failures.push(`${what}: ${got} joints/beams instead of ${want}`); };
+    await drag(180, 430, 260, 430);
+    await expect('1/1', 'drag to an empty spot');
+    await page.click('#undo-btn');
+    await expect('0/0', 'undo of that drag');
+    await drag(180, 430, 320, 370);
+    await expect('0/0', 'drag that is too long');
+    await drag(180, 430, 240, 470);
+    await expect('0/0', 'drag below the deck');
+    await drag(180, 430, 260, 430);
+    await drag(180, 430, 260, 390);
+    await drag(260, 430, 320, 430);
+    await drag(260, 390, 320, 430);
+    await drag(260, 390, 260, 430);
+    await expect('2/5', 'level 1 with drags');
+    await page.screenshot({ path: path.join(out, `${engine}-drags.png`) });
+    await page.click('#test-btn');
+    await page.waitForSelector('#result:not([hidden])', { timeout: 60000 });
+    const title = await page.innerText('#result-title');
+    if (title !== 'Bridge holds!') failures.push('L1 with drags: ' + title);
+    console.log(`${engine} L1 built with drags only: ${title}`);
+    await page.context().close();
+  }
+  // A new version appears on the menu by itself, waits while a level is open, and works offline.
+  async function updateJob() {
+    const changes = {};
+    const own = await serve(changes);
+    const ctx = await browser.newContext({ viewport: PHONE });
+    const page = await ctx.newPage();
+    const version = (n) => { changes['sw.js'] = ['bridgecraft-v', `bridgecraft-test${n}-v`]; changes['index.html'] = ['Build a bridge that', `Version ${n}: a bridge that`]; };
+    const shows = (n) => page.waitForFunction((v) => document.querySelector('.subtitle').textContent.startsWith(v), `Version ${n}`, { timeout: 15000 });
+    const look = () => page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+    await page.goto(`http://127.0.0.1:${own.address().port}/index.html`);
+    await page.waitForFunction(() => !!navigator.serviceWorker.controller);
+    version(1);
+    await look();
+    await shows(1).catch(() => failures.push('a new version does not appear on the menu'));
+    await page.click('.level-btn:nth-child(1)');
+    version(2);
+    await look();
+    await page.waitForFunction(async () => (await caches.keys()).join().includes('test2') && !(await caches.keys()).join().includes('test1'));
+    await page.waitForTimeout(500);
+    if (!(await page.isVisible('#test-btn'))) failures.push('an update interrupts building');
+    await page.click('#menu-btn');
+    await shows(2).catch(() => failures.push('a new version does not appear after a level'));
+    own.closeAllConnections();
+    own.close();
+    await page.reload();
+    if (await page.locator('.level-btn').count() !== 20) failures.push('the game does not start offline');
+    console.log(`${engine} updates and offline start checked`);
+    await ctx.close();
+  }
   if (!only) jobs.push(lossJob);
+  if (!only && engine === 'chromium') jobs.push(dragJob, updateJob);
   if (!only && engine === 'chromium') jobs.push(zoomJob);
   if (!only) PHONES.forEach((size) => jobs.push(() => menus(size)));
   levels.filter((l) => !only || only.includes(l.id)).sort((a, b) => b.time - a.time).forEach((lv) => jobs.push(() => levelJob(lv)));
