@@ -79,6 +79,8 @@
     },
     snap: function () { hiss('highpass', 1200, 500, 0.12, 0.7); tone('square', 190, 60, 0, 0.14, 0.3); },
     splash: function () { hiss('lowpass', 2600, 300, 0.6, 0.7); },
+    horn: function () { [0, 0.45].forEach(function (d) { tone('sawtooth', 185, 180, d, 0.36, 0.16); tone('sawtooth', 233, 227, d, 0.36, 0.12); }); },
+    rumble: function () { tone('triangle', 62, 50, 0, 0.34, 0.35); hiss('lowpass', 240, 130, 0.3, 0.22); },
     win: function () { [523, 659, 784, 1047].forEach(function (f, i) { tone('triangle', f, f, i * 0.11, 0.32, 0.4); }); }
   };
 

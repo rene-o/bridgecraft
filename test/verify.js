@@ -4,6 +4,7 @@ const path = require('path');
 const vm = require('vm');
 const base = path.join(__dirname, '..', 'src');
 vm.runInThisContext(fs.readFileSync(path.join(base, 'physics.js'), 'utf8'));
+vm.runInThisContext(fs.readFileSync(path.join(base, 'references.js'), 'utf8'));
 vm.runInThisContext(fs.readFileSync(path.join(base, 'levels.js'), 'utf8'));
 const { Physics, Levels } = globalThis;
 let failures = 0;
@@ -12,10 +13,27 @@ function check(ok, text) {
   if (!ok) { failures++; console.log('  FAIL ' + text); }
 }
 
+// A single row of steel beams from edge to edge over all islands.
+function flatSpans(lvl) {
+  const fixed = Physics.nodePositions(lvl, { joints: [] }), d = { joints: [], members: [] };
+  const stops = [0].concat(...(lvl.islands || []).map((_, i) => [2 + 2 * i, 3 + 2 * i]), 1);
+  for (let s = 0; s < stops.length; s += 2) {
+    const a = fixed[stops[s]], b = fixed[stops[s + 1]], n = Math.ceil(Math.hypot(b.x - a.x, b.y - a.y) / Physics.MAX_MEMBER);
+    let last = stops[s];
+    for (let i = 1; i <= n; i++) {
+      let next = stops[s + 1];
+      if (i < n) next = fixed.length + d.joints.push({ x: a.x + (b.x - a.x) * i / n, y: a.y + (b.y - a.y) * i / n }) - 1;
+      d.members.push({ a: last, b: next, mat: 'steel' });
+      last = next;
+    }
+  }
+  return d;
+}
+
 function buildable(lvl, d) {
   const p = Physics.nodePositions(lvl, d);
-  const grid = d.joints.every((j) => j.x % Levels.GRID === 0 && (j.y - lvl.bankY) % Levels.GRID === 0 && j.y >= 230 && j.y <= lvl.bankY &&
-    (j.x < lvl.rightX || j.y <= lvl.rightY));
+  const grid = d.joints.every((j) => j.x % Levels.GRID === 0 && (j.y - lvl.bankY) % Levels.GRID === 0 && j.y >= 230 && j.y <= Physics.lowestY(lvl) &&
+    !Physics.inRock(lvl, j));
   const short = d.members.every((m) => Math.hypot(p[m.a].x - p[m.b].x, p[m.a].y - p[m.b].y) <= Physics.MAX_MEMBER);
   return grid && short;
 }
@@ -31,9 +49,11 @@ for (const lvl of Levels.LEVELS) {
   // Without a bridge, or with a flat row of beams, nobody gets across.
   check(!Physics.simulate(lvl, { joints: [], members: [] }).ok, 'an empty river can be crossed');
   const gap = lvl.rightX - lvl.leftX, n = Math.ceil(gap / Physics.MAX_MEMBER);
-  const flat = { joints: [], members: [] };
+  const flat = lvl.islands || lvl.bolts || lvl.lowY ? flatSpans(lvl) : { joints: [], members: [] };
+  if (!flat.members.length) {
   for (let i = 1; i < n; i++) flat.joints.push({ x: lvl.leftX + i * gap / n, y: lvl.bankY + (lvl.rightY - lvl.bankY) * i / n });
   for (let i = 0; i < n; i++) flat.members.push({ a: i ? i + 1 : 0, b: i < n - 1 ? i + 2 : 1, mat: 'steel' });
+  }
   check(!Physics.simulate(lvl, flat).ok, 'a flat row of beams is enough');
 }
 
@@ -61,7 +81,31 @@ function fingerprint(lvl) {
   return [lvl.budget, s.tick, peak.toFixed(4)].join(' ');
 }
 
-check(Levels.LEVELS.length === 20, 'there are not 20 levels');
+// True when some affordable bridge near the reference, or a regular truss, holds in the easy version of a level but not in the real one.
+function tellsApart(lvl, easy) {
+  const splits = (d) => Physics.designCost(lvl, d) <= lvl.budget && !Physics.simulate(lvl, d).ok && Physics.simulate(easy, d).ok;
+  const ref = lvl.reference;
+  if (ref.members.some((_, k) => splits({ joints: ref.joints, members: ref.members.filter((m, i) => i !== k) }))) return true;
+  if (!lvl.ref.free && [3, 4, 5, 6].some((panels) => [['wood', 'wood'], ['wood', 'steel'], ['steel', 'steel']].some(([mat, web]) =>
+    splits(Levels.referenceDesign(Object.assign({}, lvl, { ref: { panels, depth: 40, mat, web } })))))) return true;
+  let seed = lvl.id;
+  const rnd = () => (seed = seed * 16807 % 2147483647) / 2147483647;
+  for (let n = 0; n < 150; n++) {
+    const d = { joints: ref.joints.map((j) => ({ x: j.x, y: j.y })), members: ref.members.map((m) => ({ a: m.a, b: m.b, mat: rnd() < 0.12 ? 'wood' : m.mat })) };
+    d.joints[Math.floor(rnd() * d.joints.length)].y += rnd() < 0.5 ? 20 : -20;
+    if (buildable(lvl, d) && splits(d)) return true;
+  }
+  return false;
+}
+
+check(Levels.LEVELS.length === 30, 'there are not 30 levels');
+for (const lvl of Levels.LEVELS.slice(20)) {
+  // The heavy truck matters where there is one: some bridge holds the rest of the traffic but not the truck.
+  if (!lvl.cars.some((c) => c.type === 'heavy')) continue;
+  check(lvl.cars[lvl.cars.length - 1].type === 'heavy', `L${lvl.id}: the heavy truck does not come last`);
+  const light = Object.assign({}, lvl, { cars: lvl.cars.filter((c) => c.type !== 'heavy') });
+  check(tellsApart(lvl, light), `L${lvl.id}: the heavy truck makes no difference`);
+}
 for (const lvl of Levels.LEVELS.slice(10)) {
   const gap = lvl.rightX - lvl.leftX;
   check(lvl.note && lvl.note.length <= 80, `L${lvl.id} needs a note of one short line`);
@@ -85,14 +129,7 @@ for (const lvl of Levels.LEVELS.slice(10)) {
   // Weather matters: some affordable bridge holds in calm weather and fails in this one.
   if (!lvl.wind && !lvl.snow && !lvl.ice) continue;
   const calm = Object.assign({}, lvl, { wind: undefined, snow: undefined, ice: undefined });
-  const matters = lvl.reference.members.some((_, k) => {
-    const d = { joints: lvl.reference.joints, members: lvl.reference.members.filter((m, i) => i !== k) };
-    return !Physics.simulate(lvl, d).ok && Physics.simulate(calm, d).ok;
-  }) || [3, 4, 5, 6].some((panels) => [['wood', 'wood'], ['wood', 'steel'], ['steel', 'steel']].some(([mat, web]) => {
-    const d = Levels.referenceDesign(Object.assign({}, lvl, { ref: { panels, depth: 40, mat, web } }));
-    if (Physics.designCost(lvl, d) > lvl.budget) return false;
-    return !Physics.simulate(lvl, d).ok && Physics.simulate(calm, d).ok;
-  }));
+  const matters = tellsApart(lvl, calm);
   check(matters, `L${lvl.id}: the weather makes no difference`);
 }
 
@@ -127,6 +164,13 @@ for (const d of [l15.reference, steep, { joints: [], members: [] }]) {
   const before = s.status + s.reason;
   for (let i = 0; i < 560; i++) Physics.coast(s);
   check(before === s.status + s.reason, 'the outcome changes after the test');
+}
+
+// Below the road a beam can lead to a dead end; planks and vehicles must take the way that reaches the far bank.
+for (const lvl of Levels.LEVELS.slice(20)) {
+  const s = Physics.createSim(lvl, lvl.reference), planned = new Set(s.road), used = new Set();
+  while (s.status === 'running') { Physics.stepFrame(s); s.cars.forEach((c) => { if (c.member >= 0) used.add(c.member); }); }
+  check([...used].every((i) => planned.has(i)), `L${lvl.id}: vehicles leave the planked road`);
 }
 
 // Slow motion runs the same small steps, so it gives the same result; the first break is recorded.

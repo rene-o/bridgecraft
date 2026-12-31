@@ -25,6 +25,7 @@
     #menu { justify-content: flex-start; padding-top: calc(env(safe-area-inset-top, 0px) + 40px); padding-bottom: calc(env(safe-area-inset-bottom, 0px) + 24px); }
     #levels { margin-top: auto; }
     .subtitle { text-align: center; }
+    @media (max-height: 360px) { .subtitle { display: none; } }
     /* Wide screens: title on top, levels in two rows below, the bridge visible in between. */
     @media (min-width: 540px) {
       #menu { padding-top: 20px; padding-bottom: max(14px, env(safe-area-inset-bottom)); }
@@ -150,6 +151,7 @@
   </div>
 
   <script src="src/physics.js"></script>
+  <script src="src/references.js"></script>
   <script src="src/levels.js"></script>
   <script src="src/weather.js"></script>
   <script src="src/effects.js"></script>

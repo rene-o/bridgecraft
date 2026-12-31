@@ -6,7 +6,8 @@ Bridge-building puzzle game in plain HTML/JS/canvas. Runs in the browser and ins
 
 - `index.html` shell, CSS, menus, HUD, result card
 - `src/physics.js` position-based truss solver. Members break when load exceeds capacity.
-- `src/levels.js` vehicle catalogue, 10 beginner levels, 10 weather levels, reference truss generator
+- `src/levels.js` vehicle catalogue, 10 beginner levels, 10 weather levels, 10 island levels, reference truss generator
+- `src/references.js` reference bridges for levels 21 to 30, written by `test/search-free.js`
 - `src/weather.js` weather art only: wind sock, streaks, snow, ice (the rules are in physics.js)
 - `src/effects.js` splash, dust and splinters; only watches the simulation, never changes it
 - `src/sound.js` all sounds, made with WebAudio, and the remembered mute setting
@@ -16,6 +17,7 @@ Bridge-building puzzle game in plain HTML/JS/canvas. Runs in the browser and ins
 - `test/verify.js` every level's reference bridge must pass (exit code 1 otherwise)
 - `test/playtest.js` builds every reference bridge by touch in Chromium and by mouse in WebKit, presses Test, and checks the layout on seven phone sizes, upright and sideways, plus zoomed building, building with single drags, moving joints, the break mark, a losing bridge, the sounds, updates and offline start (Playwright for Node). `test/playtest.py` only starts it.
 - `test/search.js` finds the cheapest bridges per level, used to set references and budgets. For wind and snow it also prints the cheapest regular truss in calm weather. It takes level ids, so levels can run in parallel.
+- `test/search-free.js` finds cheap free-form bridges for levels 21 to 30, one span at a time, and joins them into `src/references.js`. Run it again after changing one of those levels.
 - `test/margin.js` peak load / capacity per reference bridge (aim below ~0.8)
 
 ## Run the checks
@@ -31,11 +33,11 @@ Browser playtest (run it on Colab or a laptop, not on the Raspberry Pi):
 
 ## Current state
 
-- All 20 levels pass their reference bridges. Peak margins 0.41 to 0.79.
-- Vehicles: car (0.4), tractor (0.7), bus (1.2), truck (2.0) weight in joint self-weight units.
+- All 30 levels pass their reference bridges. Peak load at most 0.79 for levels 1 to 20, below 0.9 for the free-form references of 21 to 30.
+- Vehicles: car (0.4), tractor (0.7), bus (1.2), truck (2.0), heavy truck (6.0) weight in joint self-weight units.
 - Materials: wood capacity 6, steel 18 (same units). Steel costs 2.5x wood per px.
-- Budget = reference cost x 1.3 (x 1.5 for levels 1 to 4), computed in levels.js. References are the cheapest regular truss with a peak load below 0.8.
-- Road: vehicles drive on the beams themselves and share their weight between the beam's two ends. A beam steeper than 0.5 (rise/run) is not road. No road under a vehicle means it falls.
+- Budget = reference cost x 1.3 (x 1.5 for levels 1 to 4), computed in levels.js. For 21 to 30 it is x 1.4 to 1.6 of a free-form bridge, which is much tighter. References are the cheapest regular truss with a peak load below 0.8.
+- Road: vehicles drive on the beams themselves and share their weight between the beam's two ends. A beam steeper than 0.5 (rise/run) is not road; from level 21 the slope as built counts, so a beam stays road when the bridge bends a little. No road under a vehicle means it falls.
 - Beams are at most 120 px long. Without this limit two long beams cross any river.
 - Joints sit on a 20 px grid lined up with the deck, between y=230 and the deck (y=430). Below y=470 is the river.
 - Far bank: `rightY` can be higher than `bankY` (`rise` in levels.js). Joints cannot be placed inside the far bank.
@@ -61,6 +63,16 @@ Order: wind (11, 12), snow (13, 14), ice (15, 16), all four vehicles in clear we
 - Ice: `ice: true`. A climb slows a vehicle down, a descent speeds it up, and above a slope of 0.3 (`ICE_SLOPE`) it slides back and the test is lost. Such beams are red with arrows on the build screen. Ice only matters with a `rise`, so ice levels climb.
 - Everything depends only on simulation time, so a test always gives the same result. verify.js holds fingerprints of levels 1 to 10 from before the weather; they must not change.
 - verify.js also checks that weather matters: some bridge within the budget holds in calm weather and fails in the weather of the level.
+
+## Islands, heights and the heavy truck (levels 21 to 30)
+
+- The user finished levels 1 to 20 and found them easy and too similar. They asked for long bridges with islands, different heights and a heavy truck at the end.
+- `islands: [{ at, width, y }]`: flat top is road, both edges are fixed points. `bolts: [{ x, y }]`: extra fixed points in the bank. Fixed points come first in the node list, so joint j is node `Physics.fixedCount(level) + j`.
+- With room below the road, beams can lead to a dead end. `planRoute` in physics.js finds the gentlest way across; vehicles prefer it and it gets the planks.
+- `bankY` and `rightY` set the heights. `lowY` allows joints below the road. All heights are 10 more than a multiple of 20, to stay on the grid.
+- Spans are 260 px or more almost everywhere: anything up to 240 px can be crossed with two steep beams.
+- The heavy truck always comes last, with a horn, a message and a rumble (`heavyTruck` in game.js).
+- When a whole river would be drawn smaller than `FOLLOW_SCALE`, the camera follows the traffic during a test.
 
 ## Not done yet
 

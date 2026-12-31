@@ -4,6 +4,7 @@ const path = require('path');
 const vm = require('vm');
 const base = path.join(__dirname, '..', 'src');
 vm.runInThisContext(fs.readFileSync(path.join(base, 'physics.js'), 'utf8'));
+vm.runInThisContext(fs.readFileSync(path.join(base, 'references.js'), 'utf8'));
 vm.runInThisContext(fs.readFileSync(path.join(base, 'levels.js'), 'utf8'));
 const { Physics, Levels } = globalThis;
 for (const lvl of Levels.LEVELS) {

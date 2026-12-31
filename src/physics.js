@@ -23,6 +23,7 @@
   var DAMPING = 0.999;
   var MAX_MEMBER = 120;  // longest beam; without a limit two long beams cross any river
   var MAX_SLOPE = 0.5;  // steeper members are not road
+  var BENT_SLOPE = 0.8;  // levels 21 and up: a beam built within MAX_SLOPE stays road until it bends this far
   var ROAD_STEP = 12;  // largest height step a vehicle can take between members
   var GUST_WARNING = 1.6;  // seconds a gust is visible before it pushes
   var GUST_RAMP = 0.4;     // seconds a gust takes to grow and to fade
@@ -58,12 +59,50 @@
     return out;
   }
 
-  // Node 0 and 1 are the fixed bank anchors; design.joints[j] is node j + 2.
+  // Fixed points besides the two banks: both edges of every island, and bolts in the rock.
+  function extraAnchors(level) {
+    var list = [];
+    (level.islands || []).forEach(function (n) {
+      list.push({ x: level.leftX + n.at, y: n.y }, { x: level.leftX + n.at + n.width, y: n.y });
+    });
+    (level.bolts || []).forEach(function (b) { list.push({ x: b.x, y: b.y }); });
+    return list;
+  }
+
+  function fixedCount(level) {
+    return 2 + extraAnchors(level).length;
+  }
+
+  // The island a vehicle at height y can drive on at x, or null.
+  function islandAt(level, x, y, step) {
+    if (!level.islands) return null;
+    for (var i = 0; i < level.islands.length; i++) {
+      var n = level.islands[i], x0 = level.leftX + n.at;
+      if (x >= x0 && x <= x0 + n.width && Math.abs(y - n.y) <= step) return n;
+    }
+    return null;
+  }
+
+  // Rock, where no joint can go.
+  function inRock(level, p) {
+    if (p.x >= level.rightX && p.y > farY(level)) return true;
+    if (p.x <= level.leftX && p.y > level.bankY) return true;
+    return (level.islands || []).some(function (n) {
+      return p.x >= level.leftX + n.at && p.x <= level.leftX + n.at + n.width && p.y >= n.y;
+    });
+  }
+
+  // Lowest height for a joint: the road, or lower on levels with room below it.
+  function lowestY(level) {
+    return level.lowY === undefined ? level.bankY : level.lowY;
+  }
+
+  // The fixed points come first (0 and 1 are the banks), then design.joints.
   function nodePositions(level, design) {
     var p = [
       { x: level.leftX, y: level.bankY },
       { x: level.rightX, y: farY(level) }
-    ];
+    ].concat(extraAnchors(level));
     design.joints.forEach(function (j) {
       p.push({ x: j.x, y: j.y });
     });
@@ -83,8 +122,9 @@
 
   function createSim(level, design) {
     var pos = nodePositions(level, design);
+    var fixed = fixedCount(level);
     var nodes = pos.map(function (p, i) {
-      return { x: p.x, y: p.y, px: p.x, py: p.y, fixed: i < 2, weight: 1 };
+      return { x: p.x, y: p.y, px: p.x, py: p.y, fixed: i < fixed, weight: 1 };
     });
     var members = [];
     design.members.forEach(function (m) {
@@ -96,6 +136,7 @@
         a: m.a,
         b: m.b,
         len0: len0,
+        slope0: a.x === b.x ? Infinity : Math.abs((b.y - a.y) / (b.x - a.x)),   // as built
         mat: m.mat,
         strength: MATERIALS[m.mat].strength,
         broken: false,
@@ -127,6 +168,7 @@
       cars: cars,
       snow: [],
       road: [],
+      route: [],
       wind: windAt(level, 0),
       t: 0,
       status: 'running',
@@ -135,6 +177,7 @@
       firstBreak: null,
       tick: 0
     };
+    sim.route = planRoute(sim);
     sim.snow = placeSnow(sim);
     sim.road = traceRoad(sim, function (member, x, y) {
       sim.snow.forEach(function (p) {
@@ -155,6 +198,12 @@
     var road = [];
     for (; probe.x < s.level.rightX; probe.x++) {
       var last = probe.member;
+      var land = islandAt(s.level, probe.x, probe.y, ROAD_STEP);
+      if (land) {
+        probe.member = -1;
+        probe.y = land.y;
+        continue;
+      }
       probe.member = findRoad(s, probe);
       if (probe.member < 0) break;
       if (probe.member !== last) road.push(probe.member);
@@ -205,14 +254,43 @@
     return c.v;
   }
 
+  function maxSlope(s, m) {
+    if (s.level.lowY === undefined) return MAX_SLOPE;
+    return m.slope0 <= MAX_SLOPE ? BENT_SLOPE : -1;
+  }
+
   // Height of member m at x, or null when it does not carry a road there.
   function roadY(s, m, x) {
     if (m.broken) return null;
     var a = s.nodes[m.a], b = s.nodes[m.b];
     var dx = b.x - a.x;
-    if (Math.abs(dx) < 1 || Math.abs((b.y - a.y) / dx) > MAX_SLOPE) return null;
+    if (Math.abs(dx) < 1 || Math.abs((b.y - a.y) / dx) > maxSlope(s, m)) return null;
     var t = (x - a.x) / dx;
     return t < 0 || t > 1 ? null : a.y + (b.y - a.y) * t;
+  }
+
+  // The gentlest way from bank to bank, as a list that is true for its members; empty if there is none.
+  // Only for levels with room below the road, where beams may lead down to a dead end.
+  function planRoute(s) {
+    var nodes = s.nodes, level = s.level, route = [];
+    if (level.lowY === undefined) return route;
+    var ways = nodes.map(function () { return []; });   // per node: where the road comes from
+    s.members.forEach(function (m, i) {
+      var a = m.a, b = m.b;
+      if (nodes[a].x > nodes[b].x) { a = m.b; b = m.a; }
+      var dx = nodes[b].x - nodes[a].x, dy = nodes[b].y - nodes[a].y;
+      if (dx >= 1 && Math.abs(dy / dx) <= MAX_SLOPE) ways[b].push({ from: a, cost: dy * dy / dx + dx * 0.001, member: i });
+    });
+    (level.islands || []).forEach(function (n, i) { ways[3 + 2 * i].push({ from: 2 + 2 * i, cost: 0, member: -1 }); });
+    var cost = nodes.map(function (n, i) { return i === 0 ? 0 : Infinity; }), came = [];
+    nodes.map(function (n, i) { return i; }).sort(function (p, q) { return nodes[p].x - nodes[q].x || p - q; }).forEach(function (i) {
+      ways[i].forEach(function (w) {
+        if (cost[w.from] + w.cost < cost[i]) { cost[i] = cost[w.from] + w.cost; came[i] = w; }
+      });
+    });
+    if (cost[1] === Infinity) return route;
+    for (var at = 1; at !== 0; at = came[at].from) if (came[at].member >= 0) route[came[at].member] = true;
+    return route;
   }
 
   // A vehicle stays on its member until the end, then takes the flattest one that continues the road.
@@ -224,6 +302,7 @@
       if (y === null || Math.abs(y - c.y) > ROAD_STEP) continue;
       var a = s.nodes[s.members[i].a], b = s.nodes[s.members[i].b];
       var slope = Math.abs((b.y - a.y) / (b.x - a.x));
+      if (s.route[i]) slope -= 10;   // the planned way across comes first
       if (slope < bestSlope) { bestSlope = slope; best = i; }
     }
     return best;
@@ -234,6 +313,13 @@
     if (c.falling) {
       c.vy += GRAVITY * DT;
       c.y += c.vy * DT;
+      var ground = islandAt(level, c.x, c.y, 15);
+      if (ground) {   // it lands on an island instead of in the river
+        c.y = ground.y;
+        s.status = 'failed';
+        s.reason = c.falling;
+        return;
+      }
       c.x += c.speed * 0.5 * DT;
       return;
     }
@@ -248,6 +334,13 @@
       c.arrived = true;
       c.member = -1;
       c.y = farY(level);
+      c.angle = 0;
+      return;
+    }
+    var land = islandAt(level, c.x, c.y, ROAD_STEP);
+    if (land) {
+      c.member = -1;
+      c.y = land.y;
       c.angle = 0;
       return;
     }
@@ -418,6 +511,9 @@
     STEP: DT,
     ICE_SLOPE: ICE_SLOPE,
     farY: farY,
+    fixedCount: fixedCount,
+    inRock: inRock,
+    lowestY: lowestY,
     windAt: windAt,
     nodePositions: nodePositions,
     designCost: designCost,

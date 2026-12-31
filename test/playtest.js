@@ -14,7 +14,7 @@ const PHONE = { width: 852, height: 393 };   // iPhone 15 Pro, landscape
 const UPRIGHT = { width: 393, height: 852 };
 const PHONES = [PHONE, { width: 667, height: 375 }, { width: 568, height: 320 }, { width: 932, height: 430 },
   UPRIGHT, { width: 375, height: 667 }, { width: 320, height: 568 }];
-const WORKERS = 7;
+const WORKERS = 8;
 const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.json': 'application/json', '.svg': 'image/svg+xml', '.png': 'image/png' };
 
 const out = process.argv[2] || 'shots';
@@ -54,7 +54,7 @@ function checkLayout(page, where) {
     // At the start of a level both ends of the bridge must be free to touch.
     const start = document.getElementById('level-name').textContent.split('.')[0];
     if (document.getElementById('zoom-out').disabled && document.getElementById('zoom').offsetParent) {
-      Physics.nodePositions(Levels.LEVELS[start - 1], { joints: [], members: [] }).forEach((p) => {
+      Physics.nodePositions(Levels.LEVELS[start - 1], { joints: [], members: [] }).slice(0, 2).forEach((p) => {
         const q = bridgecraftToScreen(p);
         for (const [name, r] of boxes) if (q.x > r.left - 10 && q.x < r.right + 10 && q.y > r.top - 10 && q.y < r.bottom + 10) bad.push(name + ' covers an end of the bridge');
       });
@@ -96,7 +96,7 @@ async function play(page, cdp, lv, tag = '') {
   await checkLayout(page, `L${lv.id}`);
   await shot(`L${lv.id}-start`);
   const at = await page.evaluate((ns) => ns.map(bridgecraftToScreen), lv.nodes);
-  for (const q of at.slice(2)) await gesture(q);
+  for (const q of at.slice(lv.fixed)) await gesture(q);
   let mat = 'wood';
   for (const m of lv.members) {
     if (m.mat !== mat) { await page.click('#mat-btn'); mat = m.mat; }
@@ -113,13 +113,13 @@ async function play(page, cdp, lv, tag = '') {
     await page.waitForTimeout(1300);
     await shot(`L${lv.id}-test2`);
   }
-  await page.waitForSelector('#result:not([hidden])', { timeout: 90000 });
+  await page.waitForSelector('#result:not([hidden])', { timeout: 110000 });
   if (!(await page.evaluate(() => Sound.played.win))) failures.push(`L${lv.id}: no sound for winning`);
   const title = await page.innerText('#result-title');
   console.log(`${engine} L${lv.id}${tag}: ${title} | ${budget} | ${await page.innerText('#result-text')}`);
   if (title !== 'Bridge holds!') failures.push(`L${lv.id}: ${title}`);
   await checkLayout(page, `L${lv.id} result`);
-  if (lv.id === 1 || lv.id === 20) await shot(`L${lv.id}-result`);
+  if (lv.id === 1 || lv.id === 30) await shot(`L${lv.id}-result`);
   await page.click('#result-secondary');
   if (await page.isVisible('#hint')) failures.push(`L${lv.id}: the hint stays after a win`);
   await page.click('#menu-btn');
@@ -198,7 +198,7 @@ async function play(page, cdp, lv, tag = '') {
 
   const first = await open(browser, url, PHONE, 0);
   const levels = await first.evaluate(() => Levels.LEVELS.map((l) => ({
-    id: l.id, nodes: Physics.nodePositions(l, l.reference), members: l.reference.members, weather: !!(l.wind || l.snow || l.ice),
+    id: l.id, nodes: Physics.nodePositions(l, l.reference), members: l.reference.members, fixed: Physics.fixedCount(l), weather: !!(l.wind || l.snow || l.ice || l.id > 20),
     time: Physics.simulate(l, l.reference).time
   })));
   await first.context().close();
@@ -350,7 +350,7 @@ async function play(page, cdp, lv, tag = '') {
     own.closeAllConnections();
     own.close();
     await page.reload();
-    if (await page.locator('.level-btn').count() !== 20) failures.push('the game does not start offline');
+    if (await page.locator('.level-btn').count() !== 30) failures.push('the game does not start offline');
     console.log(`${engine} updates and offline start checked`);
     await ctx.close();
   }
@@ -360,7 +360,7 @@ async function play(page, cdp, lv, tag = '') {
   if (!only) PHONES.forEach((size) => jobs.push(() => menus(size)));
   levels.filter((l) => !only || only.includes(l.id)).sort((a, b) => b.time - a.time).forEach((lv) => jobs.push(() => levelJob(lv)));
   // The narrowest and the widest rivers, held upright.
-  levels.filter((l) => !only && [1, 10, 12, 20].includes(l.id)).forEach((lv) => jobs.splice(2, 0, () => levelJob(lv, UPRIGHT, '-upright')));
+  levels.filter((l) => !only && [1, 10, 20, 24].includes(l.id)).forEach((lv) => jobs.splice(2, 0, () => levelJob(lv, UPRIGHT, '-upright')));
   await Promise.all(Array.from({ length: WORKERS }, async () => { while (jobs.length) await jobs.shift()(); }));
   await browser.close();
   srv.close();

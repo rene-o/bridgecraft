@@ -14,7 +14,8 @@
     car:     { label: 'Car',     weight: 0.4, length: 34, height: 14 },
     tractor: { label: 'Tractor', weight: 0.7, length: 30, height: 22 },
     bus:     { label: 'Bus',     weight: 1.2, length: 60, height: 24 },
-    truck:   { label: 'Truck',   weight: 2.0, length: 50, height: 24 }
+    truck:   { label: 'Truck',   weight: 2.0, length: 50, height: 24 },
+    heavy:   { label: 'Heavy truck', weight: 6.0, length: 84, height: 34 }
   };
 
   function vehicle(type, speed, delay) {
@@ -43,6 +44,13 @@
       lvl.snow = extra.snow;
       lvl.ice = extra.ice;
       lvl.note = extra.note;
+      if (extra.bankY) {
+        lvl.bankY = extra.bankY;
+        lvl.rightY = extra.rightY || extra.bankY;
+      }
+      lvl.islands = extra.islands;
+      lvl.bolts = extra.bolts;
+      lvl.lowY = extra.lowY;
     }
     return lvl;
   }
@@ -86,6 +94,17 @@
       if (T[i] != null) members.push({ a: T[i], b: B[i + 1], mat: web });
     }
     return { joints: joints, members: members };
+  }
+
+  // A reference bridge drawn span by span: joints as x,y and beams as pairs of node numbers.
+  function freeDesign(id) {
+    var f = (root.References || {})[id];
+    if (!f) return { joints: [], members: [] };
+    var members = [];
+    ['wood', 'steel'].forEach(function (mat) {
+      (f[mat] || []).forEach(function (m) { members.push({ a: m[0], b: m[1], mat: mat }); });
+    });
+    return { joints: f.joints.map(function (j) { return { x: j[0], y: j[1] }; }), members: members };
   }
 
   var LEVELS = [
@@ -186,12 +205,107 @@
       wind: [{ at: 3, length: 1.5, force: 1.5 }, { at: 8, length: 1.5, force: -1.5 }, { at: 13, length: 1.5, force: 1.5 }],
       snow: [{ at: 120, weight: 0.8 }, { at: 280, weight: 0.8 }],
       note: 'Wind, snow and ice, and all four vehicles. Good luck!'
+    }),
+
+    // Islands, heights and the heavy truck. References are free-form bridges, so budgets are tighter.
+    level(21, 'Stepping stone', 580, [
+      vehicle('bus', 55, 0),
+      vehicle('truck', 50, 3)
+    ], { free: 21 }, 1.6, {
+      bankY: 430, lowY: 450,
+      islands: [{ at: 260, width: 60, y: 430 }],
+      note: 'An island! Both of its edges hold your bridge. You can build below the road too.'
+    }),
+    level(22, 'Up and over', 600, [
+      vehicle('tractor', 55, 0),
+      vehicle('truck', 50, 3)
+    ], { free: 22 }, 1.6, {
+      bankY: 430, lowY: 450,
+      islands: [{ at: 260, width: 80, y: 370 }],
+      note: 'A high island: up one side and down the other. Not too steep!'
+    }),
+    level(23, 'Deep valley', 380, [
+      vehicle('car', 65, 0),
+      vehicle('truck', 45, 2)
+    ], { free: 23 }, 1.6, {
+      bankY: 330, lowY: 450,
+      bolts: [{ x: 180, y: 410 }, { x: 560, y: 410 }],
+      note: 'Bolts in the rock below the road. Hold the bridge up from underneath.'
+    }),
+    level(24, 'Here it comes', 280, [
+      vehicle('car', 65, 0),
+      vehicle('heavy', 40, 4)
+    ], { free: 24 }, 1.5, {
+      bankY: 390, lowY: 450,
+      note: 'The heavy truck comes last. It weighs as much as three normal trucks.'
+    }),
+    level(25, 'Low rock', 520, [
+      vehicle('bus', 55, 0),
+      vehicle('truck', 50, 3),
+      vehicle('heavy', 40, 8)
+    ], { free: 25 }, 1.5, {
+      bankY: 330, lowY: 450,
+      islands: [{ at: 220, width: 60, y: 430 }],
+      note: 'Too low to drive on, but your bridge can stand on this rock.'
+    }),
+    level(26, 'Giant steps', 640, [
+      vehicle('tractor', 55, 0),
+      vehicle('bus', 55, 2.5),
+      vehicle('heavy', 40, 8)
+    ], { free: 26 }, 1.5, {
+      bankY: 430, rightY: 310, lowY: 450,
+      islands: [{ at: 260, width: 60, y: 370 }],
+      note: 'Up, and up again. The second span is the long one.'
+    }),
+    level(27, 'Two islands', 860, [
+      vehicle('car', 65, 0),
+      vehicle('truck', 50, 2),
+      vehicle('bus', 55, 6),
+      vehicle('heavy', 42, 10)
+    ], { free: 27 }, 1.5, {
+      bankY: 390, rightY: 430, lowY: 450,
+      islands: [{ at: 260, width: 40, y: 430 }, { at: 560, width: 60, y: 370 }],
+      note: 'Three spans, all different. Save money for the longest one.'
+    }),
+    level(28, 'Windy strait', 700, [
+      vehicle('bus', 55, 0),
+      vehicle('truck', 50, 3),
+      vehicle('heavy', 42, 8)
+    ], { free: 28 }, 1.4, {
+      bankY: 370, rightY: 370, lowY: 450,
+      islands: [{ at: 380, width: 60, y: 390 }],
+      wind: [{ at: 4, length: 1.5, force: 2 }, { at: 11.5, length: 2, force: -2 }, { at: 16, length: 1.5, force: 2 }],
+      note: 'A very long span, and gusts while the heavy truck is on it.'
+    }),
+    level(29, 'Snowy steps', 820, [
+      vehicle('tractor', 55, 0),
+      vehicle('truck', 50, 3),
+      vehicle('bus', 55, 7),
+      vehicle('heavy', 42, 11)
+    ], { free: 29 }, 1.4, {
+      bankY: 330, rightY: 430, lowY: 450,
+      islands: [{ at: 260, width: 60, y: 370 }, { at: 580, width: 40, y: 390 }],
+      snow: [{ at: 120, weight: 1.5 }, { at: 440, weight: 2 }, { at: 700, weight: 1 }],
+      note: 'Going down through the snow, with a pile on every span.'
+    }),
+    level(30, 'Grand crossing', 920, [
+      vehicle('car', 65, 0),
+      vehicle('bus', 55, 1.5),
+      vehicle('truck', 50, 5),
+      vehicle('truck', 50, 8),
+      vehicle('heavy', 42, 13)
+    ], { free: 30 }, 1.4, {
+      bankY: 370, rightY: 330, lowY: 450,
+      islands: [{ at: 260, width: 60, y: 410 }, { at: 600, width: 60, y: 350 }],
+      wind: [{ at: 6, length: 1.5, force: 1.5 }, { at: 19, length: 2, force: -1.5 }],
+      snow: [{ at: 460, weight: 1.5 }],
+      note: 'Everything you have learned, with the heavy truck at the very end.'
     })
   ];
 
   var Phys = root.Physics;
   LEVELS.forEach(function (lvl) {
-    lvl.reference = referenceDesign(lvl);
+    lvl.reference = lvl.ref.free ? freeDesign(lvl.ref.free) : referenceDesign(lvl);
     // The player's budget is a margin over the cost of the reference bridge.
     lvl.budget = Math.ceil(Phys.designCost(lvl, lvl.reference) * lvl.budgetFactor);
   });

@@ -18,6 +18,7 @@
   var VIEW_TOP = 200, VIEW_BOTTOM = 580;   // world heights that are always visible
   var VIEW_SIDE = 110, VIEW_SIDE_UPRIGHT = 56;   // bank shown on each side of the river
   var ZOOM_MAX = 4, ZOOM_STEP = 1.5;
+  var FOLLOW_SCALE = 0.62;                  // smallest scale at which a test is still easy to watch
   var MENU_LEVEL = L.LEVELS[5];             // its reference bridge plays behind the menu
   var STORAGE_KEY = 'bridgecraft.progress.v1';
   var GRID = L.GRID;
@@ -82,6 +83,8 @@
     touches: {},
     moving: null,  // joint being moved: { idx, from, problem, spot }
     slow: 0,       // slow motion left, in real seconds; null before the first break
+    follow: null,  // x the camera follows during a test
+    fit: 1,        // scale at which the whole river fits
     focus: 0,      // 0..1, how far the camera has moved in on the break
     lastBreak: null,   // the beam that broke first in the last test, until the design changes
     pinch: null
@@ -125,18 +128,29 @@
     var midX = (lv.leftX + lv.rightX) / 2, midY = (VIEW_TOP + VIEW_BOTTOM) / 2;
     var fit = Math.min(w / (lv.rightX - lv.leftX + 2 * side), h / tall);
     var hit = state.screen === 'test' && state.focus > 0 && state.sim && state.sim.firstBreak;
-    var zoom = state.screen === 'build' ? state.zoom : hit ? 1 + SLOW_ZOOM * state.focus : 1;
+    // On a small screen a long bridge gets too small to watch; then the test follows the traffic.
+    var near = state.screen === 'test' && state.follow !== null ? Math.max(1, FOLLOW_SCALE / fit) : 1;
+    var zoom = state.screen === 'build' ? state.zoom : near * (hit ? 1 + SLOW_ZOOM * state.focus : 1);
+    state.fit = fit;
     state.side = side;
     state.scale = fit * zoom;
     // Zoomed in, the view stays inside what is visible without zoom.
     var roomX = w / 2 / fit * (1 - 1 / zoom), roomY = h / 2 / fit * (1 - 1 / zoom);
     if (!state.cam) state.cam = { x: midX, y: midY };
-    var look = hit || state.cam;
+    var look = state.cam;
+    if (state.screen === 'test') {
+      look = { x: near > 1 ? state.follow : midX, y: midY };
+      if (hit) look = { x: look.x + (hit.x - look.x) * state.focus, y: look.y + (hit.y - look.y) * state.focus };
+    }
     var camX = Math.max(midX - roomX, Math.min(midX + roomX, look.x));
     var camY = Math.max(midY - roomY, Math.min(midY + roomY, look.y));
     if (state.screen === 'build') state.cam = { x: camX, y: camY };
     state.ox = w / 2 - camX * state.scale;
     state.oy = h / 2 - camY * state.scale;
+    if (state.screen === 'menu' && !ui.menu.hidden && ui.levels.children.length) {
+      // The bridge on the menu stands just above the level buttons.
+      state.oy = Math.min(state.oy, ui.levels.getBoundingClientRect().top - 14 - lv.bankY * state.scale);
+    }
     state.view = {
       x0: -state.ox / state.scale, x1: (w - state.ox) / state.scale,
       y0: -state.oy / state.scale, y1: (h - state.oy) / state.scale
@@ -147,15 +161,20 @@
   function zoomTo(zoom, sx, sy, tx, ty) {
     var at = toWorld({ clientX: sx, clientY: sy });
     var before = state.zoom;
-    state.zoom = Math.max(1, Math.min(ZOOM_MAX, zoom));
+    state.zoom = Math.max(1, Math.min(zoomMax(), zoom));
     var scale = state.scale / before * state.zoom;
     state.cam = { x: at.x - (tx - window.innerWidth / 2) / scale, y: at.y - (ty - window.innerHeight / 2) / scale };
     placeCamera();
     showZoom();
   }
 
+  // Long rivers start smaller, so they may zoom in further.
+  function zoomMax() {
+    return Math.max(ZOOM_MAX, 2.6 / state.fit);
+  }
+
   function showZoom() {
-    ui.zoomIn.disabled = state.zoom >= ZOOM_MAX;
+    ui.zoomIn.disabled = state.zoom >= zoomMax() - 1e-6;
     ui.zoomOut.disabled = state.zoom <= 1;
   }
 
@@ -184,12 +203,13 @@
   }
 
   // ---------- design helpers ----------
-  // Node indices: 0 and 1 are bank anchors, joints[j] is node j + 2.
+  // The first nodes are fixed: both banks, island edges and bolts. After them come the joints.
   function nodes() {
-    var lv = state.level;
-    var list = [{ x: lv.leftX, y: lv.bankY }, { x: lv.rightX, y: lv.rightY }];
-    state.joints.forEach(function (j) { list.push(j); });
-    return list;
+    return P.nodePositions(state.level, state);
+  }
+
+  function fixed() {
+    return P.fixedCount(state.level);
   }
 
   function design() {
@@ -254,17 +274,13 @@
     refreshHud();
   }
 
-  // A higher far bank covers part of the joint grid.
-  function inRock(p) {
-    return p.x >= state.level.rightX && p.y > state.level.rightY;
-  }
-
   // Why no joint can go at p, or null when it can.
   function spotProblem(p) {
     var lv = state.level;
-    if (p.y < TOP_LIMIT || p.y > lv.bankY) return 'Joints go between the top margin and the deck.';
+    if (p.y < TOP_LIMIT) return 'That is too high.';
+    if (p.y > P.lowestY(lv)) return lv.lowY ? 'That is too close to the water.' : 'Joints go no lower than the road.';
     if (p.x < lv.leftX - 80 || p.x > lv.rightX + 80) return 'Build closer to the river.';
-    if (inRock(p)) return 'That is solid rock.';
+    if (P.inRock(lv, p)) return 'That is solid rock.';
     return null;
   }
 
@@ -290,12 +306,12 @@
     remember();
     Snd.play('beam');
     state.joints.push(p);
-    state.members.push({ a: from, b: state.joints.length + 1, mat: state.mat });
+    state.members.push({ a: from, b: fixed() + state.joints.length - 1, mat: state.mat });
   }
 
   // Moving a joint: hold it, then drag. Its beams follow while every one of them stays possible.
   function startMove(node) {
-    var idx = node - 2;
+    var idx = node - fixed();
     remember();
     state.moving = { idx: idx, from: state.joints[idx], problem: null, spot: state.joints[idx] };
     state.drag = null;
@@ -304,7 +320,7 @@
   }
 
   function moveTo(p) {
-    var mv = state.moving, node = mv.idx + 2;
+    var mv = state.moving, node = mv.idx + fixed();
     var spot = snap(p), now = state.joints[mv.idx];
     if (spot.x === mv.spot.x && spot.y === mv.spot.y) return;
     mv.spot = spot;
@@ -337,7 +353,7 @@
   }
 
   function removeNode(idx) {
-    if (idx < 2) return;
+    if (idx < fixed()) return;
     remember();
     Snd.play('remove');
     state.members = state.members.filter(function (m) { return m.a !== idx && m.b !== idx; });
@@ -348,7 +364,7 @@
         mat: m.mat
       };
     });
-    state.joints.splice(idx - 2, 1);
+    state.joints.splice(idx - fixed(), 1);
   }
 
   // Why no beam can go between two points, or null when it can.
@@ -556,6 +572,7 @@
     ui.build.hidden = true;
     ui.menu.hidden = false;
     renderLevelButtons();
+    placeCamera();
   }
 
   function renderLevelButtons() {
@@ -592,9 +609,10 @@
     state.touches = {};
     state.pinch = null;
     dropGesture();
-    showZoom();
     showNote();
     resize();
+    showZoom();
+    if (state.fit < 0.55) flash('Long river! Pinch or tap + to zoom in.');
     refreshHud();
   }
 
@@ -613,7 +631,6 @@
     state.pinch = null;
     dropGesture();
     ui.zoom.hidden = true;
-    resize();   // the test shows the whole bridge
     ui.testBtn.disabled = true;
     ui.undoBtn.disabled = true;
     ui.clearBtn.disabled = true;
@@ -625,7 +642,36 @@
     state.ended = 0;
     state.slow = null;
     state.focus = 0;
+    state.follow = state.level.leftX;
+    state.warned = false;
+    state.rumble = 0;
+    placeCamera();
     FX.reset();
+  }
+
+  // The camera follows the first vehicle that is still on its way.
+  function followTraffic(dt) {
+    var next = state.sim.cars.filter(function (c) { return !c.arrived; })[0];
+    if (!next) return;
+    var x = Math.max(state.level.leftX, next.x + 40);
+    state.follow += (x - state.follow) * Math.min(1, dt * 2.5);
+    if (FOLLOW_SCALE > state.fit) placeCamera();
+  }
+
+  // Announces the heavy truck, then it rumbles until it is across.
+  function heavyTruck() {
+    var c = state.sim.cars.filter(function (v) { return v.type === 'heavy' && !v.arrived && !v.falling; })[0];
+    var way = c ? c.x - state.level.leftX : -Infinity;
+    if (way < -150) return '';
+    if (!state.warned) {
+      state.warned = true;
+      Snd.play('horn');
+    }
+    if (state.t > state.rumble && state.sim.status === 'running') {
+      state.rumble = state.t + 0.3;
+      Snd.play('rumble');
+    }
+    return way < 0 ? 'Heavy truck coming!' : '';
   }
 
   // The first break of a test plays in slow motion with the camera on it. Returns the speed of time.
@@ -894,6 +940,51 @@
     }
   }
 
+  // A rock in the river; its flat top is road, both edges hold the bridge.
+  function drawIsland(n, t) {
+    var x0 = state.level.leftX + n.at, x1 = x0 + n.width, bottom = state.view.y1, cold = isCold();
+    var foot = 10 + (P.WATER_Y - n.y) * 0.06;
+    var rock = ctx.createLinearGradient(x0, 0, x1, 0);
+    rock.addColorStop(0, '#a3927b');
+    rock.addColorStop(1, '#6f6050');
+    ctx.fillStyle = rock;
+    ctx.beginPath();
+    ctx.moveTo(x0, n.y);
+    ctx.lineTo(x1, n.y);
+    ctx.lineTo(x1 + foot * 0.4, (n.y + P.WATER_Y) / 2);
+    ctx.lineTo(x1 + foot, P.WATER_Y);
+    ctx.lineTo(x1 + foot + 12, bottom);
+    ctx.lineTo(x0 - foot - 12, bottom);
+    ctx.lineTo(x0 - foot, P.WATER_Y);
+    ctx.lineTo(x0 - foot * 0.3, (n.y + P.WATER_Y) / 2);
+    ctx.closePath();
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(60,45,30,0.25)';
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    for (var y = n.y + 24; y < P.WATER_Y; y += 24) {
+      ctx.moveTo(x0 + 4, y);
+      ctx.lineTo(x1 - 6, y + 5);
+    }
+    ctx.stroke();
+    ctx.fillStyle = 'rgba(52,138,176,0.5)';   // below the water line
+    ctx.beginPath();
+    ctx.moveTo(x0 - foot, P.WATER_Y);
+    ctx.lineTo(x1 + foot, P.WATER_Y);
+    ctx.lineTo(x1 + foot + 12, bottom);
+    ctx.lineTo(x0 - foot - 12, bottom);
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(255,255,255,0.7)';
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.ellipse((x0 + x1) / 2, P.WATER_Y + 1, n.width / 2 + foot + 5 + Math.sin(t * 2) * 1.5, 4, 0, 0, Math.PI);
+    ctx.stroke();
+    ctx.fillStyle = cold ? '#f6fbff' : '#5c9d4e';
+    ctx.fillRect(x0, n.y, n.width, 9);
+    ctx.fillStyle = cold ? '#c3d8e6' : '#4a8640';
+    ctx.fillRect(x0, n.y + 8, n.width, 3);
+  }
+
   function drawScene(t) {
     var lv = state.level;
     drawSky(t);
@@ -903,6 +994,7 @@
     if (isCold()) W.flakes(ctx, state.view, wind, t);
     drawWater(t);
     drawBank(state.view.x0, lv.leftX + 2, lv.leftX, lv.bankY, -1, t, wind);
+    (lv.islands || []).forEach(function (n) { drawIsland(n, t); });
     drawBank(lv.rightX - 2, state.view.x1, lv.rightX, lv.rightY, 1, t, wind);
     if (lv.wind) {
       W.sock(ctx, lv.rightX + state.side - 46, lv.rightY, wind, t);
@@ -913,6 +1005,7 @@
 
   function drawBridgeDeckShadow() {
     var lv = state.level;
+    if (lv.lowY) return;
     ctx.fillStyle = 'rgba(0,0,0,0.08)';
     ctx.fillRect(lv.leftX, lv.bankY + 26, lv.rightX - lv.leftX, 6);
   }
@@ -1021,6 +1114,24 @@
       ctx.fillStyle = color;
       wheels([hw * 0.45], -8, 8, -x);
       wheels([-hw * 0.65], -5.5, 5.5, -x);
+    } else if (type === 'heavy') {
+      // Low trailer with a huge tank behind a strong cab, striped as a wide load.
+      ctx.fillStyle = '#5a6670';
+      roundRect(-hw, -13, v.length * 0.74, 6, 2); ctx.fill(); ctx.stroke();
+      ctx.fillStyle = '#e8b23a';
+      roundRect(-hw + 3, -38, v.length * 0.64, 25, 9); ctx.fill(); ctx.stroke();
+      ctx.fillStyle = 'rgba(255,255,255,0.35)';
+      roundRect(-hw + 9, -35, v.length * 0.52, 5, 2); ctx.fill();
+      ctx.fillStyle = '#2b2b2b';
+      for (var b = 0; b < 3; b++) ctx.fillRect(-hw + 12 + b * 17, -38, 3, 25);
+      ctx.fillStyle = color;
+      roundRect(hw - 24, -33, 23, 25, 4); ctx.fill(); ctx.stroke();
+      ctx.fillStyle = '#8f8f8f';
+      ctx.fillRect(hw - 27, -42, 3, 16);
+      glass(hw - 13, -30, 10, 9);
+      ctx.fillStyle = '#ff9d1f';
+      roundRect(hw - 17, -37, 8, 4, 1.5); ctx.fill();
+      wheels([-hw + 8, -hw + 19, -hw + 30, 6, hw - 20, hw - 7], -5, 5, x);
     } else if (type === 'bus') {
       roundRect(-hw, -34, v.length, 26, 5); ctx.fill(); ctx.stroke();
       for (var i = 0; i < 4; i++) glass(-hw + 6 + i * 12, -30, 9, 9);
@@ -1084,8 +1195,8 @@
     var lv = state.level;
     ctx.fillStyle = 'rgba(255,255,255,0.35)';
     for (var x = lv.leftX - 80; x <= lv.rightX + 80; x += GRID) {
-      for (var y = TOP_LIMIT; y <= lv.bankY; y += GRID) {
-        if (!inRock({ x: x, y: y })) ctx.fillRect(x - 1, y - 1, 2, 2);
+      for (var y = TOP_LIMIT; y <= P.lowestY(lv); y += GRID) {
+        if (!P.inRock(lv, { x: x, y: y })) ctx.fillRect(x - 1, y - 1, 2, 2);
       }
     }
   }
@@ -1152,9 +1263,7 @@
       drawDesign(list, null, null);
       drawPlanks(state.plan);
       // joints
-      for (var i = 2; i < list.length; i++) drawJoint(list[i], false);
-      drawJoint(list[0], true);
-      drawJoint(list[1], true);
+      list.forEach(function (q, i) { drawJoint(q, i < fixed()); });
       drawIce(state.plan);
       state.plan.snow.forEach(function (p) { W.pile(ctx, p, p.member >= 0); });
       if (state.lastBreak) {
@@ -1218,7 +1327,7 @@
       x = ptr.cx + (ptr.cx > w / 2 ? -1 : 1) * (r + 52);
       y = Math.max(r + 48, ptr.cy);
     }
-    var part = r / LENS_ZOOM;
+    var part = r / Math.max(LENS_ZOOM, Math.min(3, 1.4 / state.scale));
     ctx.save();
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     ctx.beginPath();
@@ -1246,7 +1355,7 @@
     FX.drawHalves(ctx);
     drawPlanks(s);
     s.nodes.forEach(function (n, i) {
-      drawJoint(n, i < 2);
+      drawJoint(n, n.fixed);
     });
     drawIce(s);
     s.snow.forEach(function (p) { W.pile(ctx, p, true); });
@@ -1256,9 +1365,9 @@
         // Below the deck only the river column is open; the banks are in front.
         var lv = state.level, v = state.view;
         ctx.beginPath();
-        ctx.rect(v.x0, v.y0, v.x1 - v.x0, lv.rightY - v.y0);
-        ctx.rect(v.x0, lv.rightY, lv.rightX - v.x0, lv.bankY - lv.rightY);
-        ctx.rect(lv.leftX, lv.bankY, lv.rightX - lv.leftX, v.y1 - lv.bankY);
+        ctx.rect(v.x0, v.y0, lv.leftX - v.x0, lv.bankY - v.y0);
+        ctx.rect(lv.leftX, v.y0, lv.rightX - lv.leftX, v.y1 - v.y0);
+        ctx.rect(lv.rightX, v.y0, v.x1 - lv.rightX, lv.rightY - v.y0);
         ctx.clip();
       }
       drawVehicle(c.type, c.x, c.y - ROAD_TOP, c.angle, CAR_COLORS[i % CAR_COLORS.length]);
@@ -1286,6 +1395,7 @@
 
     if (state.sim && !(state.screen === 'test' && !ui.result.hidden)) {
       // Fixed simulation rate, so 120 Hz screens do not run at double speed.
+      if (state.screen === 'test') followTraffic(dt);
       var pace = dt * (state.screen === 'test' ? slowMotion(dt) : 1);
       state.acc += pace;
       while (state.acc >= P.STEP - 1e-6 && state.sim.status === 'running') {
@@ -1311,14 +1421,15 @@
         else state.sim = P.createSim(MENU_LEVEL, MENU_LEVEL.reference);
       }
     }
-    if (state.screen === 'test' && state.sim && state.level.wind && ui.result.hidden) {
-      var w = state.sim.wind;
-      ui.message.hidden = !w.sign;
-      if (w.sign) ui.message.textContent = (w.warning ? 'Gust coming from the ' : 'Gust from the ') + (w.sign > 0 ? 'left \u2192' : 'right \u2190');
+    if (state.screen === 'test' && state.sim && ui.result.hidden) {
+      var w = state.sim.wind, news = heavyTruck();
+      if (w.sign) news = (w.warning ? 'Gust coming from the ' : 'Gust from the ') + (w.sign > 0 ? 'left \u2192' : 'right \u2190') + (news ? '  \u00b7  ' + news : '');
+      ui.message.hidden = !news;
+      if (news) ui.message.textContent = news;
     }
     if (state.screen === 'build') {
       var ptr = state.pointer;
-      if (ptr && state.drag && !ptr.moved && state.drag.from >= 2 && performance.now() - ptr.since > HOLD * 1000) startMove(state.drag.from);
+      if (ptr && state.drag && !ptr.moved && state.drag.from >= fixed() && performance.now() - ptr.since > HOLD * 1000) startMove(state.drag.from);
       if (state.flash && performance.now() > state.flash.until) {
         ui.message.hidden = true;
         state.flash = null;

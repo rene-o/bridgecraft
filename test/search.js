@@ -7,7 +7,7 @@ const fs = require('fs');
 const path = require('path');
 const vm = require('vm');
 const base = path.join(__dirname, '..', 'src');
-for (const f of ['physics.js', 'levels.js']) vm.runInThisContext(fs.readFileSync(path.join(base, f), 'utf8'));
+for (const f of ['physics.js', 'references.js', 'levels.js']) vm.runInThisContext(fs.readFileSync(path.join(base, f), 'utf8'));
 const { Physics, Levels } = globalThis;
 
 const GRID = 20, TOP = 230, SIDE = 80;
@@ -86,7 +86,7 @@ function regular(lvl) {
 
 const out = {};
 for (const lvl of Levels.LEVELS) {
-  if (only && !only.includes(lvl.id)) continue;
+  if (only ? !only.includes(lvl.id) : lvl.ref.free) continue;   // those have search-free.js
   const passes = (d) => run(lvl, d).ok;
   let runs = 0;
   let { best, bestCost, plain } = regular(lvl);
