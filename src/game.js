@@ -650,30 +650,32 @@
       roundRect(-hw, -20, v.length, 12, 4); ctx.fill(); ctx.stroke();
       roundRect(-hw * 0.5, -28, v.length * 0.5, 9, 4); ctx.fill(); ctx.stroke();
       glass(-hw * 0.45, -26, v.length * 0.4, 6);
-      wheels([-hw * 0.6, hw * 0.6], -4, 4.5);
+      wheels([-hw * 0.6, hw * 0.6], -4.5, 4.5);
     } else if (type === 'tractor') {
+      ctx.scale(-1, 1);   // drawn facing left; vehicles drive to the right
       roundRect(-hw, -22, v.length * 0.62, 14, 3); ctx.fill(); ctx.stroke();
       roundRect(-hw * 0.1, -34, v.length * 0.38, 13, 3); ctx.fill(); ctx.stroke();
       ctx.fillStyle = '#2b2b2b';
       ctx.fillRect(-hw, -28, 3, 6);
       glass(-hw * 0.1 + 3, -32, v.length * 0.22, 6);
       ctx.fillStyle = color;
-      wheels([-hw * 0.45], -4, 8);
-      wheels([hw * 0.65], -3, 5.5);
+      wheels([hw * 0.45], -8, 8);
+      wheels([-hw * 0.65], -5.5, 5.5);
     } else if (type === 'bus') {
       roundRect(-hw, -34, v.length, 26, 5); ctx.fill(); ctx.stroke();
       for (var i = 0; i < 4; i++) glass(-hw + 6 + i * 12, -30, 9, 9);
       glass(hw - 12, -30, 7, 9);
       ctx.fillStyle = '#2b2b2b';
       ctx.fillRect(-hw, -13, v.length, 3);
-      wheels([-hw * 0.6, hw * 0.55], -4, 5);
+      wheels([-hw * 0.6, hw * 0.55], -5, 5);
     } else {
+      ctx.scale(-1, 1);
       roundRect(-hw, -26, v.length * 0.55, 20, 3); ctx.fill(); ctx.stroke();
       glass(-hw + 3, -23, v.length * 0.35, 7);
       ctx.fillStyle = '#8f8f8f';
       roundRect(-hw * 0.1, -24, v.length * 0.55, 18, 2); ctx.fill(); ctx.stroke();
       ctx.fillStyle = color;
-      wheels([-hw * 0.6, -hw * 0.1, hw * 0.55], -4, 5);
+      wheels([-hw * 0.6, hw * 0.25, hw * 0.65], -5, 5);
     }
     ctx.restore();
   }
