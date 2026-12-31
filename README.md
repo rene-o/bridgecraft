@@ -10,6 +10,8 @@ To add it to your iPhone home screen: Safari, Share, Add to Home Screen.
 ## How to play
 
 - Tap an empty spot to place a joint. Drag from a joint to build a beam: to another joint, or to an empty spot, which adds the joint too.
+- Hold a joint for a moment, then drag to move it. Its beams follow.
+- When a bridge breaks, the first break plays in slow motion. Edit bridge marks the beam that broke first.
 - Tap a joint (without dragging) to remove it. Tap a member to remove it. Undo takes back the last change.
 - Pinch or use + and - to zoom in. Drag from an empty spot, or with two fingers, to move the view.
 - Choose wood or steel. Steel is stronger but costs more.

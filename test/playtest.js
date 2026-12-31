@@ -153,6 +153,12 @@ async function play(page, cdp, lv, tag = '') {
     if (await page.innerText('#result-title') !== 'Not this time') failures.push('a weak bridge wins level 4');
     const played = await page.evaluate(() => Sound.played);
     for (const name of ['joint', 'beam', 'snap', 'splash']) if (!played[name]) failures.push('no sound: ' + name);
+    await page.click('#result-primary');
+    if (!(await page.evaluate(() => bridgecraftBreak()))) failures.push('the build screen does not mark the break');
+    await page.waitForTimeout(100);
+    await page.screenshot({ path: path.join(out, `${engine}-break-mark.png`) });
+    await page.click('#undo-btn');
+    if (await page.evaluate(() => bridgecraftBreak())) failures.push('the break mark stays after a change');
     console.log(`${engine} weak bridge in L4: lost, sounds ${JSON.stringify(played)}`);
     await page.context().close();
   }
@@ -279,6 +285,27 @@ async function play(page, cdp, lv, tag = '') {
     await drag(260, 390, 320, 430);
     await drag(260, 390, 260, 430);
     await expect('2/5', 'level 1 with drags');
+    // Hold the top joint, then move it: beams stay, undo puts it back, impossible spots are refused.
+    const hold = async (ax, ay, bx, by) => {
+      const [a, b] = await page.evaluate((ps) => ps.map(bridgecraftToScreen), [{ x: ax, y: ay }, { x: bx, y: by }]);
+      await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [a] });
+      await page.waitForTimeout(600);
+      for (const p of [{ x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 }, b]) await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [p] });
+      await page.waitForTimeout(60);
+      await page.screenshot({ path: path.join(out, `${engine}-moving-${bx}-${by}.png`) });
+      await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+    };
+    const top = async (x, y, what) => { const j = await page.evaluate(() => bridgecraftDesign().joints[1]); if (j.x !== x || j.y !== y) failures.push(`${what}: joint at ${j.x},${j.y}`); await expect('2/5', what); };
+    await hold(260, 390, 240, 370);
+    await top(240, 370, 'moving a joint');
+    await page.click('#undo-btn');
+    await top(260, 390, 'undo of a move');
+    await hold(260, 390, 260, 390);
+    await top(260, 390, 'holding a joint without moving');
+    await hold(260, 390, 260, 430);
+    if (await page.evaluate(() => { const j = bridgecraftDesign().joints; return j[0].x === j[1].x && j[0].y === j[1].y; })) failures.push('a joint moves onto another');
+    await page.click('#undo-btn');
+    await top(260, 390, 'undo after a refused spot');
     await page.screenshot({ path: path.join(out, `${engine}-drags.png`) });
     await page.click('#test-btn');
     await page.waitForSelector('#result:not([hidden])', { timeout: 60000 });

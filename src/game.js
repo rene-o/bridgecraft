@@ -10,6 +10,9 @@
   var W = window.Weather;
   var FX = window.Effects;
   var Snd = window.Sound;
+  var HOLD = 0.35;                          // seconds on a joint before it can be moved
+  var SLOW_TIME = 2.2, SLOW_RATE = 0.12;    // slow motion at the first break: real seconds, speed
+  var SLOW_ZOOM = 1;                        // extra zoom on the break
   var LOSS_PAUSE = 1.1, WIN_PAUSE = 0.6;    // seconds between the end of a test and its card
   var VIEW_TOP = 200, VIEW_BOTTOM = 580;   // world heights that are always visible
   var VIEW_SIDE = 110, VIEW_SIDE_UPRIGHT = 56;   // bank shown on each side of the river
@@ -76,6 +79,10 @@
     zoom: 1,       // 1 shows the whole river; only used while building
     cam: null,     // world point in the middle of the screen when zoomed in
     touches: {},
+    moving: null,  // joint being moved: { idx, from, problem, spot }
+    slow: 0,       // slow motion left, in real seconds; null before the first break
+    focus: 0,      // 0..1, how far the camera has moved in on the break
+    lastBreak: null,   // the beam that broke first in the last test, until the design changes
     pinch: null
   };
 
@@ -105,23 +112,30 @@
     canvas.height = Math.round(h * dpr);
     canvas.style.width = w + 'px';
     canvas.style.height = h + 'px';
+    state.dpr = dpr;
+    placeCamera();
+  }
+
+  function placeCamera() {
+    var w = window.innerWidth, h = window.innerHeight;
     var lv = state.level || MENU_LEVEL;
     var tall = VIEW_BOTTOM - VIEW_TOP;
     var side = w < h ? VIEW_SIDE_UPRIGHT : VIEW_SIDE;
     var midX = (lv.leftX + lv.rightX) / 2, midY = (VIEW_TOP + VIEW_BOTTOM) / 2;
     var fit = Math.min(w / (lv.rightX - lv.leftX + 2 * side), h / tall);
-    var zoom = state.screen === 'build' ? state.zoom : 1;
+    var hit = state.screen === 'test' && state.focus > 0 && state.sim && state.sim.firstBreak;
+    var zoom = state.screen === 'build' ? state.zoom : hit ? 1 + SLOW_ZOOM * state.focus : 1;
     state.side = side;
     state.scale = fit * zoom;
     // Zoomed in, the view stays inside what is visible without zoom.
     var roomX = w / 2 / fit * (1 - 1 / zoom), roomY = h / 2 / fit * (1 - 1 / zoom);
     if (!state.cam) state.cam = { x: midX, y: midY };
-    var camX = Math.max(midX - roomX, Math.min(midX + roomX, state.cam.x));
-    var camY = Math.max(midY - roomY, Math.min(midY + roomY, state.cam.y));
+    var look = hit || state.cam;
+    var camX = Math.max(midX - roomX, Math.min(midX + roomX, look.x));
+    var camY = Math.max(midY - roomY, Math.min(midY + roomY, look.y));
     if (state.screen === 'build') state.cam = { x: camX, y: camY };
     state.ox = w / 2 - camX * state.scale;
     state.oy = h / 2 - camY * state.scale;
-    state.dpr = dpr;
     state.view = {
       x0: -state.ox / state.scale, x1: (w - state.ox) / state.scale,
       y0: -state.oy / state.scale, y1: (h - state.oy) / state.scale
@@ -135,7 +149,7 @@
     state.zoom = Math.max(1, Math.min(ZOOM_MAX, zoom));
     var scale = state.scale / before * state.zoom;
     state.cam = { x: at.x - (tx - window.innerWidth / 2) / scale, y: at.y - (ty - window.innerHeight / 2) / scale };
-    resize();
+    placeCamera();
     showZoom();
   }
 
@@ -224,6 +238,7 @@
   // Call before every change to the design.
   function remember() {
     state.plan = null;
+    state.lastBreak = null;
     state.history.push(design());
     if (state.history.length > 100) state.history.shift();
   }
@@ -232,6 +247,7 @@
     var last = state.history.pop();
     if (!last) return;
     state.plan = null;
+    state.lastBreak = null;
     state.joints = last.joints;
     state.members = last.members;
     refreshHud();
@@ -274,6 +290,49 @@
     Snd.play('beam');
     state.joints.push(p);
     state.members.push({ a: from, b: state.joints.length + 1, mat: state.mat });
+  }
+
+  // Moving a joint: hold it, then drag. Its beams follow while every one of them stays possible.
+  function startMove(node) {
+    var idx = node - 2;
+    remember();
+    state.moving = { idx: idx, from: state.joints[idx], problem: null, spot: state.joints[idx] };
+    state.drag = null;
+    state.pending = null;
+    Snd.play('joint');
+  }
+
+  function moveTo(p) {
+    var mv = state.moving, node = mv.idx + 2;
+    var spot = snap(p), now = state.joints[mv.idx];
+    if (spot.x === mv.spot.x && spot.y === mv.spot.y) return;
+    mv.spot = spot;
+    var list = nodes();
+    mv.problem = spotProblem(spot);
+    if (list.some(function (q, i) { return i !== node && Math.hypot(q.x - spot.x, q.y - spot.y) < MIN_MEMBER; })) mv.problem = 'There is a joint already.';
+    state.members.forEach(function (m) {
+      var other = m.a === node ? list[m.b] : m.b === node ? list[m.a] : null;
+      if (other && Math.hypot(other.x - spot.x, other.y - spot.y) > P.MAX_MEMBER) mv.problem = 'A beam would get too long.';
+    });
+    if (mv.problem) return;
+    state.joints[mv.idx] = spot;
+    if (remaining() < -1e-9) {
+      state.joints[mv.idx] = now;
+      mv.problem = 'Not enough budget for longer beams.';
+    }
+    state.plan = null;
+  }
+
+  // keep = false puts the joint back, for example when a second finger starts a pinch.
+  function endMove(keep) {
+    var mv = state.moving;
+    state.moving = null;
+    if (!mv) return;
+    if (keep && mv.problem) flash(mv.problem);
+    if (keep && state.joints[mv.idx] !== mv.from) return Snd.play('beam');
+    state.joints[mv.idx] = mv.from;
+    state.history.pop();
+    state.plan = null;
   }
 
   function removeNode(idx) {
@@ -323,6 +382,7 @@
   // ---------- input ----------
   // One finger builds, or moves the view when it drags from an empty spot. Two fingers zoom and move.
   function dropGesture() {
+    endMove(false);
     state.drag = null;
     state.pending = null;
     state.pointer = null;
@@ -349,7 +409,7 @@
     var reach = e.pointerType === 'mouse' ? lim.node : lim.touch;
     var n = hitNode(p, reach);
     state.pointer = {
-      id: e.pointerId, start: p, cur: p, moved: false, sx: e.clientX, sy: e.clientY,
+      id: e.pointerId, start: p, cur: p, moved: false, since: performance.now(), sx: e.clientX, sy: e.clientY,
       join: Math.min(reach, 18)   // below one grid step, so the spot next to a joint stays free
     };
     if (n >= 0) state.drag = { from: n };
@@ -374,6 +434,11 @@
     if (!ptr || e.pointerId !== ptr.id) return;
     var p = toWorld(e);
     if (Math.hypot(p.x - ptr.start.x, p.y - ptr.start.y) > limits().move) ptr.moved = true;
+    if (state.moving) {
+      ptr.cur = p;
+      if (ptr.moved) moveTo(p);
+      return;
+    }
     if (ptr.moved && !state.drag) {
       zoomTo(state.zoom, ptr.sx, ptr.sy, e.clientX, e.clientY);
       ptr.sx = e.clientX;
@@ -392,7 +457,9 @@
     }
     if (state.screen !== 'build' || !state.pointer || e.pointerId !== state.pointer.id) return;
     var p = toWorld(e);
-    if (state.pointer.moved) {
+    if (state.moving) {
+      endMove(true);
+    } else if (state.pointer.moved) {
       if (state.drag) {
         var end = dragEnd(p);
         if (end.node < 0) addJointAndMember(state.drag.from, end.at);
@@ -498,6 +565,7 @@
     state.members = [];
     state.history = [];
     state.plan = null;
+    state.lastBreak = null;
     state.mat = 'wood';
     state.sim = null;
     state.screen = 'build';
@@ -542,16 +610,35 @@
     state.flash = null;
     state.acc = 0;
     state.ended = 0;
+    state.slow = null;
+    state.focus = 0;
     FX.reset();
+  }
+
+  // The first break of a test plays in slow motion with the camera on it. Returns the speed of time.
+  function slowMotion(dt) {
+    var hit = state.sim.firstBreak;
+    if (!hit) return 1;
+    if (state.slow === null) {
+      state.slow = SLOW_TIME;
+      state.lastBreak = { member: hit.member };
+    }
+    state.slow = Math.max(0, state.slow - dt);
+    var near = state.slow > 0.3 ? 1 : 0;
+    var focus = state.focus + (near - state.focus) * Math.min(1, dt * (near ? 9 : 5));
+    state.focus = !near && focus < 0.01 ? 0 : focus;
+    placeCamera();
+    // Back to full speed over the last 0.5 seconds.
+    return SLOW_RATE + (1 - SLOW_RATE) * Math.max(0, 1 - state.slow / 0.5);
   }
 
   // The bridge keeps moving for a moment before the card covers it.
   function afterTest(dt) {
     if (!state.ended && state.sim.status === 'won') Snd.play('win');
     state.ended += dt;
-    while (state.acc >= P.FRAME - 1e-6) {
+    while (state.acc >= P.STEP - 1e-6) {
       P.coast(state.sim);
-      state.acc -= P.FRAME;
+      state.acc -= P.STEP;
     }
     if (state.ended > (state.sim.status === 'won' ? WIN_PAUSE : LOSS_PAUSE)) finishTest();
   }
@@ -571,7 +658,7 @@
       ui.resultPrimary.onclick = function () { next ? openLevel(next) : showMenu(); };
     } else {
       ui.resultTitle.textContent = 'Not this time';
-      ui.resultText.textContent = s.reason || 'The bridge failed.';
+      ui.resultText.textContent = (s.reason || 'The bridge failed.') + (s.firstBreak ? ' Edit bridge shows which beam broke first.' : '');
       ui.resultPrimary.textContent = 'Edit bridge';
       ui.resultPrimary.onclick = function () { backToBuild(); };
     }
@@ -854,10 +941,10 @@
     ctx.moveTo(a.x - nx * 1.8, a.y - ny * 1.8);
     ctx.lineTo(b.x - nx * 1.8, b.y - ny * 1.8);
     ctx.stroke();
-    // stress overlay
+    // load: yellow, orange, then red just before it breaks
     if (stress > 0.35) {
-      var k = Math.min(1, (stress - 0.35) / 0.65);
-      ctx.strokeStyle = 'rgba(228,87,46,' + (0.25 + k * 0.6).toFixed(2) + ')';
+      var k = Math.min(1, (stress - 0.35) / 0.6);
+      ctx.strokeStyle = 'rgba(' + Math.round(250 - k * 30) + ',' + Math.round(190 - k * 165) + ',' + Math.round(50 - k * 20) + ',' + (0.45 + k * 0.5).toFixed(2) + ')';
       ctx.lineWidth = 6;
       ctx.beginPath();
       ctx.moveTo(a.x, a.y);
@@ -1001,6 +1088,35 @@
     });
   }
 
+  // Marks where the bridge broke first. Sizes are screen pixels, so it reads the same at any zoom.
+  function drawBreakMark(x, y, t) {
+    var px = 1 / state.scale, pulse = 0.5 + 0.5 * Math.sin(t * 6);
+    ctx.save();
+    ctx.translate(x, y);
+    ctx.scale(px, px);
+    ctx.strokeStyle = '#ffffff';
+    ctx.lineWidth = 7;
+    ctx.beginPath();
+    ctx.arc(0, 0, 21 + pulse * 4, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.strokeStyle = '#d8392b';
+    ctx.lineWidth = 4;
+    ctx.stroke();
+    ctx.font = '700 13px -apple-system, system-ui, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    var text = 'Broke here first', w = ctx.measureText(text).width + 18;
+    // Keep the label on the screen.
+    var sx = x * state.scale + state.ox;
+    var shift = Math.max(w / 2 + 8 - sx, Math.min(0, window.innerWidth - w / 2 - 8 - sx));
+    ctx.fillStyle = '#d8392b';
+    roundRect(shift - w / 2, -58, w, 24, 8);
+    ctx.fill();
+    ctx.fillStyle = '#ffffff';
+    ctx.fillText(text, shift, -45.5);
+    ctx.restore();
+  }
+
   function drawDesign(list, mats, stressOf) {
     state.members.forEach(function (m, i) {
       if (stressOf && stressOf.broken[i]) return;
@@ -1028,6 +1144,19 @@
       drawJoint(list[1], true);
       drawIce(state.plan);
       state.plan.snow.forEach(function (p) { W.pile(ctx, p, p.member >= 0); });
+      if (state.lastBreak) {
+        var weak = state.members[state.lastBreak.member], wa = list[weak.a], wb = list[weak.b];
+        drawBeam(wa, wb, weak.mat, 1, false);
+        drawBreakMark((wa.x + wb.x) / 2, (wa.y + wb.y) / 2, t);
+      }
+      if (state.moving) {
+        var mv = state.moving;
+        ctx.strokeStyle = mv.problem ? '#d8392b' : '#ffd23f';
+        ctx.lineWidth = 4;
+        ctx.beginPath();
+        ctx.arc(mv.spot.x, mv.spot.y, 14, 0, Math.PI * 2);
+        ctx.stroke();
+      }
       // rubber-band preview
       if (state.drag && state.pointer && state.pointer.moved) {
         var from = list[state.drag.from];
@@ -1066,19 +1195,7 @@
       if (broken[i]) return;
       drawBeam(s.nodes[m.a], s.nodes[m.b], m.mat, values[i], false);
     });
-    // broken members remain visible as faint ghosts
-    s.members.forEach(function (m, i) {
-      if (!broken[i]) return;
-      ctx.save();
-      ctx.globalAlpha = 0.2;
-      ctx.strokeStyle = '#333';
-      ctx.setLineDash([4, 4]);
-      ctx.beginPath();
-      ctx.moveTo(s.nodes[m.a].x, s.nodes[m.a].y);
-      ctx.lineTo(s.nodes[m.b].x, s.nodes[m.b].y);
-      ctx.stroke();
-      ctx.restore();
-    });
+    FX.drawHalves(ctx);
     drawPlanks(s);
     s.nodes.forEach(function (n, i) {
       drawJoint(n, i < 2);
@@ -1101,6 +1218,7 @@
     });
     drawWaterFront();
     FX.draw(ctx);
+    if (s.firstBreak && state.screen === 'test') drawBreakMark(s.firstBreak.x, s.firstBreak.y, state.t);
   }
 
   function drawFlash(t) {
@@ -1120,10 +1238,13 @@
 
     if (state.sim && !(state.screen === 'test' && !ui.result.hidden)) {
       // Fixed simulation rate, so 120 Hz screens do not run at double speed.
-      state.acc += dt;
-      while (state.acc >= P.FRAME - 1e-6 && state.sim.status === 'running') {
-        P.stepFrame(state.sim);
-        state.acc -= P.FRAME;
+      var pace = dt * (state.screen === 'test' ? slowMotion(dt) : 1);
+      state.acc += pace;
+      while (state.acc >= P.STEP - 1e-6 && state.sim.status === 'running') {
+        var whole = !state.sim.firstBreak;
+        P.step(state.sim);
+        state.acc -= P.STEP;
+        if (whole && state.sim.firstBreak) state.acc = 0;   // slow motion starts at the break itself
       }
       if (state.screen === 'test') {
         var heard = {};   // one sound of each kind per frame, however much breaks at once
@@ -1135,10 +1256,10 @@
         if (state.sim.status === 'running') {
           Snd.creak(state.sim.members.reduce(function (top, m) { return m.broken ? top : Math.max(top, m.load / m.strength); }, 0));
         }
-        FX.step(dt);
+        FX.step(pace, P.WATER_Y);
       }
       if (state.sim.status !== 'running') {
-        if (state.screen === 'test') afterTest(dt);
+        if (state.screen === 'test') afterTest(pace);
         else state.sim = P.createSim(MENU_LEVEL, MENU_LEVEL.reference);
       }
     }
@@ -1148,6 +1269,8 @@
       if (w.sign) ui.message.textContent = (w.warning ? 'Gust coming from the ' : 'Gust from the ') + (w.sign > 0 ? 'left \u2192' : 'right \u2190');
     }
     if (state.screen === 'build') {
+      var ptr = state.pointer;
+      if (ptr && state.drag && !ptr.moved && state.drag.from >= 2 && performance.now() - ptr.since > HOLD * 1000) startMove(state.drag.from);
       if (state.flash && performance.now() > state.flash.until) {
         ui.message.hidden = true;
         state.flash = null;
@@ -1165,6 +1288,7 @@
     return { x: p.x * state.scale + state.ox, y: p.y * state.scale + state.oy };
   };
   window.bridgecraftDesign = design;
+  window.bridgecraftBreak = function () { return state.lastBreak; };
   showMenu();
   requestAnimationFrame(frame);
 

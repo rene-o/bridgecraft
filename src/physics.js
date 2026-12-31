@@ -132,6 +132,7 @@
       status: 'running',
       reason: null,
       brokenCount: 0,
+      firstBreak: null,
       tick: 0
     };
     sim.snow = placeSnow(sim);
@@ -328,6 +329,12 @@
       if (mm.load > mm.strength) {
         mm.broken = true;
         s.brokenCount++;
+        // Remember where it started; of beams that break at the same moment, the most overloaded one.
+        var over = mm.load / mm.strength;
+        if (!s.firstBreak || (s.firstBreak.tick === s.tick && over > s.firstBreak.over)) {
+          var na = nodes[mm.a], nb = nodes[mm.b];
+          s.firstBreak = { member: i, over: over, tick: s.tick, x: (na.x + nb.x) / 2, y: (na.y + nb.y) / 2 };
+        }
       }
     }
 
@@ -363,13 +370,16 @@
     return s;
   }
 
-  // Keeps a decided test moving for show: things fall and sink, the outcome stays as it is.
+  // One of the small steps a frame consists of; slow motion takes fewer of them per frame.
+  function step(s) {
+    if (s.status === 'running') substep(s);
+  }
+
+  // Same step after the test is decided, for show: things fall and sink, the outcome stays as it is.
   function coast(s) {
     var status = s.status, reason = s.reason;
-    for (var k = 0; k < SUBSTEPS; k++) {
-      s.status = 'running';
-      substep(s);
-    }
+    s.status = 'running';
+    substep(s);
     s.status = status;
     s.reason = reason;
     s.cars.concat(s.snow).forEach(function (o) {
@@ -377,8 +387,8 @@
     });
     s.nodes.forEach(function (n) {
       if (n.fixed || n.y < WATER_Y) return;
-      n.px = n.x - (n.x - n.px) * 0.8;
-      n.py = n.y - (n.y - n.py) * 0.8;
+      n.px = n.x - (n.x - n.px) * 0.97;
+      n.py = n.y - (n.y - n.py) * 0.97;
     });
   }
 
@@ -405,6 +415,7 @@
     WATER_Y: WATER_Y,
     MAX_MEMBER: MAX_MEMBER,
     FRAME: FRAME,
+    STEP: DT,
     ICE_SLOPE: ICE_SLOPE,
     farY: farY,
     windAt: windAt,
@@ -412,6 +423,7 @@
     designCost: designCost,
     createSim: createSim,
     stepFrame: stepFrame,
+    step: step,
     coast: coast,
     simulate: simulate
   };

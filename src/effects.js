@@ -8,6 +8,7 @@
   var MAX = 150;      // particles alive at once, to stay smooth on a phone
   var PULL = 620;     // gravity for drops and splinters
   var parts = [];
+  var halves = [];    // the two pieces of each broken beam
   var seen = null;    // what already broke, fell or got wet in this simulation
 
   function rand(a, b) { return a + Math.random() * (b - a); }
@@ -37,8 +38,46 @@
     }
   }
 
+  // Two halves that swing down from the break and fall.
+  function snapBeam(a, b, mat) {
+    [[a, 0.24], [b, 0.76]].forEach(function (end) {
+      var side = end[0] === a ? 1 : -1;
+      var right = (b.x - a.x) * side >= 0 ? 1 : -1;
+      halves.push({
+        x: a.x + (b.x - a.x) * end[1], y: a.y + (b.y - a.y) * end[1],
+        angle: Math.atan2(b.y - a.y, b.x - a.x), len: Math.hypot(b.x - a.x, b.y - a.y) * 0.46,
+        vx: -right * 14, vy: -20, spin: right * 1.6, mat: mat, end: side
+      });
+    });
+  }
+
+  function drawHalves(ctx) {
+    halves.forEach(function (h) {
+      ctx.save();
+      ctx.translate(h.x, h.y);
+      ctx.rotate(h.angle);
+      var l = h.len / 2, e = h.end;   // the jagged side points to the break
+      ctx.fillStyle = h.mat === 'steel' ? '#9aaebe' : '#b27a44';
+      ctx.strokeStyle = h.mat === 'steel' ? '#48596a' : '#5f3f20';
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.moveTo(-l * e, -4);
+      ctx.lineTo((l - 2) * e, -4);
+      ctx.lineTo((l + 5) * e, -2);
+      ctx.lineTo((l - 3) * e, 0);
+      ctx.lineTo((l + 3) * e, 2);
+      ctx.lineTo((l - 4) * e, 4);
+      ctx.lineTo(-l * e, 4);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+      ctx.restore();
+    });
+  }
+
   function reset() {
     parts = [];
+    halves = [];
     seen = null;
   }
 
@@ -51,8 +90,9 @@
       seen.broken[i] = true;
       var a = s.nodes[m.a], b = s.nodes[m.b];
       var x = (a.x + b.x) / 2, y = (a.y + b.y) / 2;
+      snapBeam(a, b, m.mat);
       splinters(x, y, m.mat);
-      dust(x, y, 5);
+      dust(x, y, 2);
       events.push({ kind: 'break', mat: m.mat });
     });
     s.cars.forEach(function (c, i) {
@@ -74,7 +114,13 @@
     return events;
   }
 
-  function step(dt) {
+  function step(dt, waterY) {
+    halves.forEach(function (h) {
+      h.vy = h.y > waterY ? Math.min(h.vy, 60) : h.vy + PULL * dt;
+      h.x += h.vx * dt;
+      h.y += h.vy * dt;
+      h.angle += h.spin * dt;
+    });
     parts = parts.filter(function (p) {
       p.age += dt;
       p.x += p.vx * dt;
@@ -115,5 +161,5 @@
     ctx.restore();
   }
 
-  root.Effects = { reset: reset, watch: watch, step: step, draw: draw };
+  root.Effects = { reset: reset, watch: watch, step: step, draw: draw, drawHalves: drawHalves };
 })(window);

@@ -125,9 +125,17 @@ for (const d of [l15.reference, steep, { joints: [], members: [] }]) {
   const s = Physics.createSim(l15, d);
   while (s.status === 'running') Physics.stepFrame(s);
   const before = s.status + s.reason;
-  for (let i = 0; i < 70; i++) Physics.coast(s);
+  for (let i = 0; i < 560; i++) Physics.coast(s);
   check(before === s.status + s.reason, 'the outcome changes after the test');
 }
+
+// Slow motion runs the same small steps, so it gives the same result; the first break is recorded.
+const weak = { joints: l4.reference.joints, members: l4.reference.members.filter((m, i) => i !== 3 && i !== 5) };
+const byFrame = Physics.createSim(l4, weak), byStep = Physics.createSim(l4, weak);
+while (byFrame.status === 'running') Physics.stepFrame(byFrame);
+while (byStep.status === 'running') Physics.step(byStep);
+check(JSON.stringify(byFrame) === JSON.stringify(byStep), 'slow motion changes the result');
+check(byStep.firstBreak && byStep.members[byStep.firstBreak.member].broken, 'the first break is not recorded');
 
 console.log(failures ? failures + ' failure(s)' : 'all checks passed');
 process.exitCode = failures ? 1 : 0;

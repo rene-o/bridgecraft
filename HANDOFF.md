@@ -14,7 +14,7 @@ Bridge-building puzzle game in plain HTML/JS/canvas. Runs in the browser and ins
 - `sw.js` service worker (offline cache). Bump `CACHE` when any asset changes.
 - `manifest.json`, `icon.svg` home-screen install
 - `test/verify.js` every level's reference bridge must pass (exit code 1 otherwise)
-- `test/playtest.js` builds every reference bridge by touch in Chromium and by mouse in WebKit, presses Test, and checks the layout on seven phone sizes, upright and sideways, plus zoomed building, building with single drags, a losing bridge, the sounds, updates and offline start (Playwright for Node). `test/playtest.py` only starts it.
+- `test/playtest.js` builds every reference bridge by touch in Chromium and by mouse in WebKit, presses Test, and checks the layout on seven phone sizes, upright and sideways, plus zoomed building, building with single drags, moving joints, the break mark, a losing bridge, the sounds, updates and offline start (Playwright for Node). `test/playtest.py` only starts it.
 - `test/search.js` finds the cheapest bridges per level, used to set references and budgets. For wind and snow it also prints the cheapest regular truss in calm weather. It takes level ids, so levels can run in parallel.
 - `test/margin.js` peak load / capacity per reference bridge (aim below ~0.8)
 
@@ -45,6 +45,8 @@ Browser playtest (run it on Colab or a laptop, not on the Raspberry Pi):
 - Sound starts only after a tap (iOS rule): `unlock` in sound.js runs on every tap and also wakes the sound after a call. An iPhone on silent mode plays nothing.
 - The camera fits the river of the current level (`VIEW_*` in game.js), upright and sideways. While building the player can zoom up to 4x: pinch, + and - buttons, or mouse wheel. Two fingers move the view, and so does one finger that starts on an empty spot. A test always shows the whole bridge.
 - Dragging from a joint to an empty spot adds the joint and the beam, as one undo step. The preview shows where it lands, red when it is not possible.
+- Holding a joint for 0.35 s (`HOLD`) picks it up; it only goes to spots where all its beams stay possible. One undo step.
+- The first break of a test (`sim.firstBreak`) plays in slow motion with the camera on it (`SLOW_*` in game.js). Slow motion only runs fewer physics steps per frame, so results do not change. The beam stays marked on the build screen until the design changes.
 - Updates: after `CACHE` in sw.js changes, an open game loads the new version past the browser cache, then reloads on the menu, or as soon as the player returns there.
 - Tap distances are set in screen pixels (`limits()` in game.js), so zooming in makes building more precise. The menu plays level 6's reference bridge behind the buttons.
 
