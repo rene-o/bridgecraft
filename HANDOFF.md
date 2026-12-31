@@ -1,6 +1,6 @@
 # Bridgecraft: handoff
 
-Bridge-building puzzle game in plain HTML/JS/canvas. Runs in the browser and installs to an iPhone home screen via Safari. Target: public GitHub repo with GitHub Pages.
+Bridge-building puzzle game in plain HTML/JS/canvas. Runs in the browser and installs to an iPhone home screen via Safari. Live at https://rene-o.github.io/bridgecraft/.
 
 ## Where things are
 
@@ -39,7 +39,7 @@ Browser playtest (run it on Colab or a laptop, not on the Raspberry Pi):
 
 ## Not done yet
 
-1. Publish: the code is on github.com/rene-o/bridgecraft (private). Still to do: make it public and enable Pages from main, root.
+1. Published: https://rene-o.github.io/bridgecraft/ is served by GitHub Pages from `main`, so every push to `main` goes live.
 2. Test on a real iPhone in Safari (touch, layout, home-screen install).
 3. Art pass: deck planks, anchor plates, vehicle wheels turning, dust/particles, sound, title art.
 4. Physics feel: playtest with humans. Free-form bridges cost about half of the budget or less, so budgets can be tightened if it is too easy. Adjust `ITERATIONS`, `GRAVITY`, capacities or budgets as needed.
