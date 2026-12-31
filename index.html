@@ -21,18 +21,18 @@
     .panel > * { pointer-events: auto; }
     h1 { margin: 0; font-size: 34px; letter-spacing: 0.5px; color: #1f4258; text-shadow: 0 2px 0 rgba(255,255,255,0.6); }
     .subtitle { margin: -10px 0 0; color: #fff; font-size: 15px; background: rgba(20,50,70,0.45); padding: 4px 12px; border-radius: 999px; }
-    #levels { display: grid; grid-template-columns: repeat(5, 56px); gap: 10px; }
-    /* Wide screens: title on top, levels in one row below, the bridge visible in between. */
-    @media (min-width: 660px) {
-      #menu { justify-content: flex-start; padding-top: 28px; padding-bottom: max(18px, env(safe-area-inset-bottom)); }
-      #levels { grid-template-columns: repeat(10, 56px); margin-top: auto; }
+    #levels { display: grid; grid-template-columns: repeat(5, 52px); gap: 10px 8px; }
+    /* Wide screens: title on top, levels in two rows below, the bridge visible in between. */
+    @media (min-width: 540px) {
+      #menu { justify-content: flex-start; padding-top: 20px; padding-bottom: max(14px, env(safe-area-inset-bottom)); }
+      #levels { grid-template-columns: repeat(10, minmax(44px, 52px)); margin-top: auto; }
     }
     #rotate { display: none; }
     @media (orientation: portrait) and (max-width: 500px) {
       #rotate { position: fixed; inset: 0; z-index: 10; display: flex; align-items: center; justify-content: center;
         padding: 30px; background: #7fc4ea; color: #fff; font-size: 22px; font-weight: 700; text-align: center; }
     }
-    .level-btn { width: 56px; height: 56px; border-radius: 14px; border: 0; background: #fff8e8;
+    .level-btn { width: 100%; height: 46px; padding: 0; border-radius: 12px; border: 0; background: #fff8e8;
       font-size: 22px; font-weight: 700; color: #2d4a3a; box-shadow: 0 4px 0 #b9a77e; cursor: pointer; }
     .level-btn.done { background: #e4f6d8; box-shadow: 0 4px 0 #8fb36f; }
     .level-btn:disabled { background: #d9d3c4; color: #8f887a; box-shadow: 0 4px 0 #a79f8c; cursor: default; }
@@ -51,6 +51,9 @@
     button.pill:disabled { opacity: 0.5; }
     #message { position: fixed; top: 58px; left: 50%; transform: translateX(-50%); background: rgba(30,40,50,0.82);
       color: #fff; padding: 8px 14px; border-radius: 10px; font-size: 14px; pointer-events: none; white-space: nowrap; }
+    #note { position: fixed; bottom: calc(env(safe-area-inset-bottom, 0px) + 72px); left: 50%; transform: translateX(-50%);
+      background: rgba(255,253,246,0.94); color: #2d3e48; padding: 7px 14px; border-radius: 10px; font-size: 14px; font-weight: 600;
+      pointer-events: none; white-space: nowrap; }
     #result { position: fixed; inset: 0; background: rgba(15,30,40,0.35); display: flex; align-items: center; justify-content: center; padding: 20px; }
     .card { background: #fffdf6; border-radius: 18px; padding: 22px 22px 18px; width: min(340px, 100%); box-shadow: 0 10px 0 rgba(0,0,0,0.12); }
     .card h2 { margin: 0 0 8px; font-size: 22px; }
@@ -74,6 +77,7 @@
       <div id="budget"></div>
     </div>
     <div id="message" hidden></div>
+    <div id="note" hidden></div>
     <div id="bottom">
       <button id="menu-btn" class="pill" type="button">Levels</button>
       <button id="mat-btn" class="pill" type="button" aria-pressed="false">Wood</button>
@@ -98,6 +102,7 @@
 
   <script src="src/physics.js"></script>
   <script src="src/levels.js"></script>
+  <script src="src/weather.js"></script>
   <script src="src/game.js"></script>
 </body>
 </html>

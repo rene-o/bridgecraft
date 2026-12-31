@@ -1,5 +1,7 @@
 // Searches for the cheapest bridge a player could build per level, to set references and budgets.
 // "plain" = cheapest regular truss with peak load <= 0.8; "cheapest" = best free-form bridge found.
+// "calm" = the same search for the cheapest regular truss without wind and snow, on a level that has them:
+// it should cost less, or the weather does not matter.
 // usage: node test/search.js [seconds per level] [level ids, comma separated] > found.json
 const fs = require('fs');
 const path = require('path');
@@ -59,28 +61,36 @@ function mutate(lvl, src) {
   for (const j of d.joints) {
     const key = j.x + ',' + j.y;
     if (seen.has(key) || j.y < TOP || j.y > lvl.bankY || j.x < lvl.leftX - SIDE || j.x > lvl.rightX + SIDE) return null;
-    if (Math.hypot(j.x - lvl.leftX, j.y - lvl.bankY) < 16 || Math.hypot(j.x - lvl.rightX, j.y - lvl.bankY) < 16) return null;
+    if (j.x >= lvl.rightX && j.y > lvl.rightY) return null;  // inside the far bank
+    if (Math.hypot(j.x - lvl.leftX, j.y - lvl.bankY) < 16 || Math.hypot(j.x - lvl.rightX, j.y - lvl.rightY) < 16) return null;
     seen.add(key);
   }
   return tooLong(lvl, d) ? null : d;
+}
+
+// Cheapest regular trusses: cheapest that passes, and cheapest with a peak load of at most 0.8.
+function regular(lvl) {
+  let best = null, bestCost = Infinity, plain = null;
+  for (let panels = 2; panels <= 9; panels++) for (let depth = 40; depth <= 120; depth += GRID) for (const [mat, web] of [['wood', 'wood'], ['wood', 'steel'], ['steel', 'wood'], ['steel', 'steel']]) {
+    const ref = { panels, depth, mat, web };
+    const d = Levels.referenceDesign(Object.assign({}, lvl, { ref }));
+    if (tooLong(lvl, d)) continue;
+    const cost = Physics.designCost(lvl, d);
+    if (plain && cost >= plain.cost) continue;
+    const r = run(lvl, d);
+    if (r.ok && cost < bestCost) { best = d; bestCost = cost; }
+    if (r.ok && r.peak <= 0.8) plain = { cost, peak: r.peak, ref };
+  }
+  return { best, bestCost, plain };
 }
 
 const out = {};
 for (const lvl of Levels.LEVELS) {
   if (only && !only.includes(lvl.id)) continue;
   const passes = (d) => run(lvl, d).ok;
-  let best = null, bestCost = Infinity, runs = 0, plain = null;
-  for (let panels = 2; panels <= 9; panels++) for (let depth = 40; depth <= 120; depth += GRID) for (const [mat, web] of [['wood', 'wood'], ['steel', 'wood'], ['steel', 'steel']]) {
-    const ref = { panels, depth, mat, web };
-    const d = Levels.referenceDesign(Object.assign({}, lvl, { ref }));
-    if (tooLong(lvl, d)) continue;
-    const cost = Physics.designCost(lvl, d);
-    if (plain && cost >= plain.cost) continue;
-    runs++;
-    const r = run(lvl, d);
-    if (r.ok && cost < bestCost) { best = d; bestCost = cost; }
-    if (r.ok && r.peak <= 0.8) plain = { cost, peak: r.peak, ref };
-  }
+  let runs = 0;
+  let { best, bestCost, plain } = regular(lvl);
+  const calm = lvl.wind || lvl.snow ? regular(Object.assign({}, lvl, { wind: undefined, snow: undefined })).plain : null;
   const end = Date.now() + seconds * 1000;
   let cur = best, curCost = bestCost;
   while (best && Date.now() < end) {
@@ -94,6 +104,6 @@ for (const lvl of Levels.LEVELS) {
     if (cost < bestCost) { best = d; bestCost = cost; }
   }
   out[lvl.id] = { gap: lvl.rightX - lvl.leftX, budget: lvl.budget, plain, bestCost, best, runs };
-  console.error(`L${lvl.id} gap=${lvl.rightX - lvl.leftX} budget=${lvl.budget} plain=${plain ? plain.cost.toFixed(1) + ' ' + JSON.stringify(plain.ref) + ' peak ' + plain.peak.toFixed(2) : 'none'} cheapest=${bestCost.toFixed(1)} joints=${best ? best.joints.length : '-'} members=${best ? best.members.length : '-'} runs=${runs}`);
+  console.error(`L${lvl.id} gap=${lvl.rightX - lvl.leftX} budget=${lvl.budget} plain=${plain ? plain.cost.toFixed(1) + ' ' + JSON.stringify(plain.ref) + ' peak ' + plain.peak.toFixed(2) : 'none'} ${calm ? `calm=${calm.cost.toFixed(1)} ` : ''}cheapest=${bestCost.toFixed(1)} joints=${best ? best.joints.length : '-'} members=${best ? best.members.length : '-'} runs=${runs}`);
 }
 console.log(JSON.stringify(out));

@@ -1,0 +1,155 @@
+/* Plays every level in a real browser: builds the reference bridge by touch, presses Test, expects a win.
+ *
+ *   node test/playtest.js OUT_DIR [chromium|webkit] [level ids, comma separated]
+ * Chromium gets real touch events; WebKit (closest to Safari) is driven by mouse. Screenshots go to OUT_DIR.
+ * Also checks on several phone sizes that nothing is off-screen, overlapping or too small to tap.
+ */
+const fs = require('fs');
+const http = require('http');
+const path = require('path');
+const playwright = require('playwright');
+
+const ROOT = path.join(__dirname, '..');
+const PHONE = { width: 852, height: 393 };   // iPhone 15 Pro, landscape
+const PHONES = [PHONE, { width: 667, height: 375 }, { width: 568, height: 320 }, { width: 932, height: 430 }];
+const WORKERS = 4;
+const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.json': 'application/json', '.svg': 'image/svg+xml', '.png': 'image/png' };
+
+const out = process.argv[2] || 'shots';
+const engine = process.argv[3] || 'chromium';
+const only = process.argv[4] ? process.argv[4].split(',').map(Number) : null;
+const failures = [];
+
+function serve() {
+  const srv = http.createServer((req, res) => {
+    const file = path.join(ROOT, decodeURIComponent(req.url.split('?')[0]));
+    if (!file.startsWith(ROOT) || !fs.existsSync(file) || fs.statSync(file).isDirectory()) { res.writeHead(404); return res.end(); }
+    res.writeHead(200, { 'Content-Type': TYPES[path.extname(file)] || 'text/plain' });
+    res.end(fs.readFileSync(file));
+  });
+  return new Promise((ok) => srv.listen(0, '127.0.0.1', () => ok(srv)));
+}
+
+// Visible buttons must be on screen and at least 44 px; visible pieces of text and buttons must not overlap.
+function checkLayout(page, where) {
+  return page.evaluate(() => {
+    const bad = [], boxes = [];
+    for (const el of document.querySelectorAll('button, h1, .subtitle, #level-name, #budget, #note, #message, #hint')) {
+      const r = el.getBoundingClientRect();
+      if (!r.width || (!document.getElementById('result').hidden && !el.closest('#result'))) continue;
+      const name = el.id || el.textContent.slice(0, 20);
+      if (r.left < -0.5 || r.top < -0.5 || r.right > innerWidth + 0.5 || r.bottom > innerHeight + 0.5) bad.push(name + ' is off-screen');
+      if (el.scrollWidth > el.clientWidth + 1) bad.push(name + ' has text that does not fit');
+      if (el.tagName === 'BUTTON' && (r.width < 44 || r.height < 44)) bad.push(`${name} is ${r.width.toFixed(0)}x${r.height.toFixed(0)}`);
+      for (const [other, q] of boxes) {
+        if (r.left < q.right - 0.5 && q.left < r.right - 0.5 && r.top < q.bottom - 0.5 && q.top < r.bottom - 0.5) bad.push(name + ' overlaps ' + other);
+      }
+      boxes.push([name, r]);
+    }
+    return bad;
+  }).then((bad) => bad.forEach((b) => failures.push(`${where}: ${b}`)));
+}
+
+async function open(browser, url, size, doneUpTo) {
+  const ctx = await browser.newContext({ viewport: size, deviceScaleFactor: 1, hasTouch: true, serviceWorkers: 'block' });
+  const done = {};
+  for (let i = 1; i <= doneUpTo; i++) done[i] = true;
+  await ctx.addInitScript((d) => {
+    if (!localStorage.getItem('bridgecraft.progress.v1')) localStorage.setItem('bridgecraft.progress.v1', JSON.stringify({ done: d }));
+  }, done);
+  const page = await ctx.newPage();
+  page.on('pageerror', (e) => failures.push('page error: ' + e));
+  page.on('console', (m) => { if (m.type() === 'error' && !/favicon/.test(m.location().url)) failures.push('console: ' + m.text()); });
+  await page.goto(url);
+  await page.waitForTimeout(300);
+  return page;
+}
+
+async function play(page, cdp, lv) {
+  const shot = (name) => page.screenshot({ path: path.join(out, `${engine}-${name}.png`) });
+  async function gesture(a, b) {
+    const pts = b ? [a, { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 }, b] : [a];
+    if (cdp) {
+      for (let i = 0; i < pts.length; i++) await cdp.send('Input.dispatchTouchEvent', { type: i ? 'touchMove' : 'touchStart', touchPoints: [pts[i]] });
+      await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+    } else {
+      await page.mouse.move(pts[0].x, pts[0].y);
+      await page.mouse.down();
+      for (const p of pts.slice(1)) await page.mouse.move(p.x, p.y);
+      await page.mouse.up();
+    }
+  }
+  await page.click(`.level-btn:nth-child(${lv.id})`);
+  await checkLayout(page, `L${lv.id}`);
+  await shot(`L${lv.id}-start`);
+  const at = await page.evaluate((ns) => ns.map(bridgecraftToScreen), lv.nodes);
+  for (const q of at.slice(2)) await gesture(q);
+  let mat = 'wood';
+  for (const m of lv.members) {
+    if (m.mat !== mat) { await page.click('#mat-btn'); mat = m.mat; }
+    await gesture(at[m.a], at[m.b]);
+  }
+  await page.waitForTimeout(100);
+  await shot(`L${lv.id}-build`);
+  const budget = await page.innerText('#budget');
+  await page.click('#test-btn');
+  await page.waitForTimeout(1700);
+  await checkLayout(page, `L${lv.id} test`);
+  await shot(`L${lv.id}-test`);
+  if (lv.weather) {
+    await page.waitForTimeout(1300);
+    await shot(`L${lv.id}-test2`);
+  }
+  await page.waitForSelector('#result:not([hidden])', { timeout: 90000 });
+  const title = await page.innerText('#result-title');
+  console.log(`${engine} L${lv.id}: ${title} | ${budget} | ${await page.innerText('#result-text')}`);
+  if (title !== 'Bridge holds!') failures.push(`L${lv.id}: ${title}`);
+  await checkLayout(page, `L${lv.id} result`);
+  if (lv.id === 1 || lv.id === 20) await shot(`L${lv.id}-result`);
+  await page.click('#result-secondary');
+  await page.click('#menu-btn');
+  if (!(await page.evaluate((id) => { const b = document.querySelectorAll('.level-btn')[id]; return !b || !b.disabled; }, lv.id))) failures.push(`L${lv.id}: the next level stays locked`);
+}
+
+(async () => {
+  fs.mkdirSync(out, { recursive: true });
+  const srv = await serve();
+  const url = `http://127.0.0.1:${srv.address().port}/index.html`;
+  const browser = await playwright[engine].launch();
+
+  // Independent jobs, shared by a few workers.
+  const jobs = [];
+  async function menus(size) {
+    const page = await open(browser, url, size, 19);
+    const name = `${size.width}x${size.height}`;
+    await checkLayout(page, `menu ${name}`);
+    await page.screenshot({ path: path.join(out, `${engine}-menu-${name}.png`) });
+    const count = await page.evaluate(() => Levels.LEVELS.length);
+    for (let id = 1; id <= count; id++) {
+      await page.click(`.level-btn:nth-child(${id})`);
+      await checkLayout(page, `L${id} ${name}`);
+      await page.click('#menu-btn');
+    }
+    await page.context().close();
+  }
+  // Each level starts from the progress a player would have there.
+  async function levelJob(lv) {
+    const page = await open(browser, url, PHONE, lv.id - 1);
+    await play(page, engine === 'chromium' ? await page.context().newCDPSession(page) : null, lv);
+    await page.context().close();
+  }
+
+  const first = await open(browser, url, PHONE, 0);
+  const levels = await first.evaluate(() => Levels.LEVELS.map((l) => ({
+    id: l.id, nodes: Physics.nodePositions(l, l.reference), members: l.reference.members, weather: !!(l.wind || l.snow || l.ice),
+    time: Physics.simulate(l, l.reference).time
+  })));
+  await first.context().close();
+  if (!only) PHONES.forEach((size) => jobs.push(() => menus(size)));
+  levels.filter((l) => !only || only.includes(l.id)).sort((a, b) => b.time - a.time).forEach((lv) => jobs.push(() => levelJob(lv)));
+  await Promise.all(Array.from({ length: WORKERS }, async () => { while (jobs.length) await jobs.shift()(); }));
+  await browser.close();
+  srv.close();
+  console.log(failures.length ? 'FAILURES: ' + failures.join('; ') : `${engine}: all levels passed`);
+  process.exitCode = failures.length ? 1 : 0;
+})().catch((e) => { console.error(e); process.exit(1); });

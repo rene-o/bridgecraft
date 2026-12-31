@@ -7,6 +7,7 @@
 
   var P = window.Physics;
   var L = window.Levels;
+  var W = window.Weather;
   var VIEW_TOP = 200, VIEW_BOTTOM = 580;   // world heights that are always visible
   var VIEW_SIDE = 110;                      // bank shown on each side of the river
   var MENU_LEVEL = L.LEVELS[5];             // its reference bridge plays behind the menu
@@ -27,6 +28,7 @@
     levelName: document.getElementById('level-name'),
     budget: document.getElementById('budget'),
     message: document.getElementById('message'),
+    note: document.getElementById('note'),
     matBtn: document.getElementById('mat-btn'),
     undoBtn: document.getElementById('undo-btn'),
     clearBtn: document.getElementById('clear-btn'),
@@ -56,6 +58,7 @@
     lastFrame: 0,
     flash: null,
     history: [],
+    plan: null,   // untouched simulation of the current design: where the road and the snow are
     acc: 0,
     view: null
   };
@@ -115,7 +118,7 @@
   // Node indices: 0 and 1 are bank anchors, joints[j] is node j + 2.
   function nodes() {
     var lv = state.level;
-    var list = [{ x: lv.leftX, y: lv.bankY }, { x: lv.rightX, y: lv.bankY }];
+    var list = [{ x: lv.leftX, y: lv.bankY }, { x: lv.rightX, y: lv.rightY }];
     state.joints.forEach(function (j) { list.push(j); });
     return list;
   }
@@ -166,6 +169,7 @@
 
   // Call before every change to the design.
   function remember() {
+    state.plan = null;
     state.history.push(design());
     if (state.history.length > 100) state.history.shift();
   }
@@ -173,15 +177,22 @@
   function undo() {
     var last = state.history.pop();
     if (!last) return;
+    state.plan = null;
     state.joints = last.joints;
     state.members = last.members;
     refreshHud();
+  }
+
+  // A higher far bank covers part of the joint grid.
+  function inRock(p) {
+    return p.x >= state.level.rightX && p.y > state.level.rightY;
   }
 
   function placeJoint(p) {
     var lv = state.level;
     if (p.y < TOP_LIMIT || p.y > lv.bankY) return flash('Joints go between the top margin and the deck.');
     if (p.x < lv.leftX - 80 || p.x > lv.rightX + 80) return flash('Build closer to the river.');
+    if (inRock(p)) return flash('That is solid rock.');
     if (hitNode(p) >= 0) return;
     remember();
     state.joints.push(p);
@@ -334,6 +345,7 @@
     state.joints = [];
     state.members = [];
     state.history = [];
+    state.plan = null;
     state.mat = 'wood';
     state.sim = null;
     state.screen = 'build';
@@ -341,12 +353,19 @@
     ui.result.hidden = true;
     ui.build.hidden = false;
     ui.testBtn.disabled = false;
+    showNote();
     resize();
     refreshHud();
   }
 
+  function showNote() {
+    ui.note.textContent = state.level.note || '';
+    ui.note.hidden = !state.level.note;
+  }
+
   function startTest() {
     state.screen = 'test';
+    ui.note.hidden = true;
     state.sim = P.createSim(state.level, design());
     state.pointer = null;
     state.drag = null;
@@ -365,12 +384,13 @@
     var s = state.sim;
     var lv = state.level;
     ui.testBtn.disabled = false;
+    ui.message.hidden = true;
     if (s.status === 'won') {
       progress.done[lv.id] = true;
       saveProgress(progress);
       var next = L.LEVELS[lv.id];
       ui.resultTitle.textContent = 'Bridge holds!';
-      ui.resultText.textContent = 'Every vehicle crossed. ' + (next ? 'Level ' + next.id + ' is unlocked.' : 'You finished the first ten levels.');
+      ui.resultText.textContent = 'Every vehicle crossed. ' + (next ? 'Level ' + next.id + ' is unlocked.' : 'You finished all ' + L.LEVELS.length + ' levels!');
       ui.resultPrimary.textContent = next ? 'Next level' : 'Back to levels';
       ui.resultPrimary.onclick = function () { next ? openLevel(next) : showMenu(); };
     } else {
@@ -391,6 +411,7 @@
     state.sim = null;
     ui.result.hidden = true;
     ui.testBtn.disabled = false;
+    showNote();
     refreshHud();
   }
 
@@ -400,10 +421,23 @@
     return x - Math.floor(x);
   }
 
+  function isCold() {
+    return !!(state.level.snow || state.level.ice);
+  }
+
+  // Wind for the art. While building, the gusts of the level repeat so the player can see them beforehand.
+  function currentWind(t) {
+    var gusts = state.level.wind;
+    if (!gusts) return 0;
+    if (state.sim) return state.sim.wind.sign;
+    var last = gusts[gusts.length - 1];
+    return P.windAt(state.level, t % (last.at + last.length + 1.5)).sign;
+  }
+
   function drawSky(t) {
     var g = ctx.createLinearGradient(0, state.view.y0, 0, 400);
-    g.addColorStop(0, '#7fc4ea');
-    g.addColorStop(0.7, '#d8eefb');
+    g.addColorStop(0, isCold() ? '#8fb0c8' : state.level.wind ? '#86b7d1' : '#7fc4ea');
+    g.addColorStop(0.7, isCold() ? '#dce8f0' : '#d8eefb');
     g.addColorStop(1, '#f4faf2');
     var v = state.view;
     ctx.fillStyle = g;
@@ -479,9 +513,8 @@
     ctx.fillRect(lv.leftX, P.WATER_Y + 4, lv.rightX - lv.leftX, 10);
   }
 
-  function drawBank(x0, x1, edgeX, dir, t) {
-    var lv = state.level;
-    var top = lv.bankY;
+  function drawBank(x0, x1, edgeX, top, dir, t, wind) {
+    var cold = isCold();
     var bottom = state.view.y1;
     var rock = ctx.createLinearGradient(0, top, 0, bottom);
     rock.addColorStop(0, '#9b8a74');
@@ -517,7 +550,7 @@
     }
     ctx.stroke();
     // grassy lip with a soft edge toward the river
-    ctx.fillStyle = '#5c9d4e';
+    ctx.fillStyle = cold ? '#f6fbff' : '#5c9d4e';
     ctx.beginPath();
     ctx.moveTo(x0, top);
     ctx.lineTo(x1, top);
@@ -525,18 +558,29 @@
     ctx.lineTo(x0, top + 14);
     ctx.closePath();
     ctx.fill();
-    ctx.fillStyle = '#4a8640';
+    ctx.fillStyle = cold ? '#c3d8e6' : '#4a8640';
     ctx.fillRect(x0, top + 10, x1 - x0, 4);
     // trees behind the lip
     for (var i = 0; i < 3; i++) {
       var tx = Math.max(x0, 0) + 30 + i * 56 + rng(i + edgeX) * 12;
       if (tx > x1 - 10) continue;
-      ctx.fillStyle = '#6b4d33';
-      ctx.fillRect(tx - 2, top - 26, 4, 26);
+      var lean = wind * (13 + Math.sin(t * 11 + i) * 3);   // trees bend with the gust
+      ctx.strokeStyle = '#6b4d33';
+      ctx.lineWidth = 4;
+      ctx.beginPath();
+      ctx.moveTo(tx, top);
+      ctx.quadraticCurveTo(tx, top - 16, tx + lean * 0.8, top - 27);
+      ctx.stroke();
       ctx.fillStyle = i % 2 ? '#3f7d45' : '#4f8f4f';
       ctx.beginPath();
-      ctx.arc(tx, top - 36, 15, 0, Math.PI * 2);
+      ctx.ellipse(tx + lean, top - 36 + Math.abs(lean) * 0.2, 15 + Math.abs(lean) * 0.2, 15 - Math.abs(lean) * 0.15, 0, 0, Math.PI * 2);
       ctx.fill();
+      if (cold) {
+        ctx.fillStyle = '#f6fbff';
+        ctx.beginPath();
+        ctx.arc(tx + lean, top - 38, 13.5, Math.PI * 1.05, Math.PI * 1.95);
+        ctx.fill();
+      }
     }
   }
 
@@ -545,9 +589,15 @@
     drawSky(t);
     drawRange(385, 95, '#b6d3e6', 1.3);
     drawRange(415, 70, '#8fb9a6', 2.1);
+    var wind = currentWind(t);
+    if (isCold()) W.flakes(ctx, state.view, wind, t);
     drawWater(t);
-    drawBank(state.view.x0, lv.leftX + 2, lv.leftX, -1, t);
-    drawBank(lv.rightX - 2, state.view.x1, lv.rightX, 1, t);
+    drawBank(state.view.x0, lv.leftX + 2, lv.leftX, lv.bankY, -1, t, wind);
+    drawBank(lv.rightX - 2, state.view.x1, lv.rightX, lv.rightY, 1, t, wind);
+    if (lv.wind) {
+      W.sock(ctx, lv.rightX + 64, lv.rightY, wind, t);
+      W.streaks(ctx, state.view, wind, t);
+    }
     drawBridgeDeckShadow();
   }
 
@@ -710,9 +760,20 @@
     ctx.fillStyle = 'rgba(255,255,255,0.35)';
     for (var x = lv.leftX - 80; x <= lv.rightX + 80; x += GRID) {
       for (var y = TOP_LIMIT; y <= lv.bankY; y += GRID) {
-        ctx.fillRect(x - 1, y - 1, 2, 2);
+        if (!inRock({ x: x, y: y })) ctx.fillRect(x - 1, y - 1, 2, 2);
       }
     }
+  }
+
+  // Ice on the road, with the beams that are too steep to climb marked while building.
+  function drawIce(s) {
+    if (!state.level.ice) return;
+    s.road.forEach(function (i) {
+      var m = s.members[i];
+      if (m.broken) return;
+      var a = s.nodes[m.a], b = s.nodes[m.b];
+      W.ice(ctx, a, b, state.screen === 'build' && (a.y - b.y) / (b.x - a.x) > P.ICE_SLOPE);
+    });
   }
 
   function drawDesign(list, mats, stressOf) {
@@ -738,6 +799,9 @@
       for (var i = 2; i < list.length; i++) drawJoint(list[i], false);
       drawJoint(list[0], true);
       drawJoint(list[1], true);
+      if (!state.plan) state.plan = P.createSim(lv, design());
+      drawIce(state.plan);
+      state.plan.snow.forEach(function (p) { W.pile(ctx, p, p.member >= 0); });
       // rubber-band preview
       if (state.drag && state.pointer && state.pointer.moved) {
         var from = list[state.drag.from];
@@ -781,6 +845,8 @@
     s.nodes.forEach(function (n, i) {
       drawJoint(n, i < 2);
     });
+    drawIce(s);
+    s.snow.forEach(function (p) { W.pile(ctx, p, true); });
     s.cars.forEach(function (c, i) {
       drawVehicle(c.type, c.x, c.y - ROAD_TOP, c.angle, CAR_COLORS[i % CAR_COLORS.length]);
     });
@@ -812,6 +878,11 @@
         if (state.screen === 'test') finishTest();
         else state.sim = P.createSim(MENU_LEVEL, MENU_LEVEL.reference);
       }
+    }
+    if (state.screen === 'test' && state.sim && state.level.wind && ui.result.hidden) {
+      var w = state.sim.wind;
+      ui.message.hidden = !w.sign;
+      if (w.sign) ui.message.textContent = (w.warning ? 'Gust coming from the ' : 'Gust from the ') + (w.sign > 0 ? 'left \u2192' : 'right \u2190');
     }
     if (state.screen === 'build') {
       if (state.flash && performance.now() > state.flash.until) {

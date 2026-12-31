@@ -24,16 +24,45 @@
   var MAX_MEMBER = 120;  // longest beam; without a limit two long beams cross any river
   var MAX_SLOPE = 0.5;  // steeper members are not road
   var ROAD_STEP = 12;  // largest height step a vehicle can take between members
+  var GUST_WARNING = 1.6;  // seconds a gust is visible before it pushes
+  var GUST_RAMP = 0.4;     // seconds a gust takes to grow and to fade
+  var ICE_SLOPE = 0.3;     // on ice a vehicle slides back on anything steeper
+  var ICE_GRIP = 2;        // how fast a vehicle finds its new speed on ice (per second)
+  var ICE_PATIENCE = 1.2;  // seconds of sliding back before the test is lost
 
   function dist(ax, ay, bx, by) {
     return Math.hypot(bx - ax, by - ay);
+  }
+
+  // Height of the far bank; the same as the near bank unless the level says otherwise.
+  function farY(level) {
+    return level.rightY === undefined ? level.bankY : level.rightY;
+  }
+
+  // Wind at time t. force is the sideways push now (in units of joint self-weight, + is to the right);
+  // sign is -1..1 and already rises during the warning, so the art can announce the gust.
+  function windAt(level, t) {
+    var out = { force: 0, sign: 0, warning: false };
+    (level.wind || []).forEach(function (g) {
+      var dir = g.force < 0 ? -1 : 1;
+      var since = t - g.at, left = g.at + g.length - t;
+      if (since >= 0 && left > 0) {
+        out.force += g.force * Math.min(1, since / GUST_RAMP, left / GUST_RAMP);
+        out.sign = dir * Math.max(0.6, Math.min(1, left / GUST_RAMP));
+        out.warning = false;
+      } else if (since < 0 && since > -GUST_WARNING) {
+        out.sign = dir * 0.6 * (1 + since / GUST_WARNING);
+        out.warning = true;
+      }
+    });
+    return out;
   }
 
   // Node 0 and 1 are the fixed bank anchors; design.joints[j] is node j + 2.
   function nodePositions(level, design) {
     var p = [
       { x: level.leftX, y: level.bankY },
-      { x: level.rightX, y: level.bankY }
+      { x: level.rightX, y: farY(level) }
     ];
     design.joints.forEach(function (j) {
       p.push({ x: j.x, y: j.y });
@@ -79,6 +108,8 @@
         type: c.type || 'car',
         weight: c.weight,
         speed: c.speed,
+        v: c.speed,   // current speed; only ice changes it
+        slid: 0,
         // A later vehicle starts further back instead of waiting on the bank.
         x: level.leftX - CAR_SPAWN_OFFSET - c.speed * (c.delay || 0),
         y: level.bankY,
@@ -89,17 +120,88 @@
         arrived: false
       };
     });
-    return {
+    var sim = {
       level: level,
       nodes: nodes,
       members: members,
       cars: cars,
+      snow: [],
+      road: [],
+      wind: windAt(level, 0),
       t: 0,
       status: 'running',
       reason: null,
       brokenCount: 0,
       tick: 0
     };
+    sim.snow = placeSnow(sim);
+    sim.road = traceRoad(sim, function (member, x, y) {
+      sim.snow.forEach(function (p) {
+        if (p.x !== x) return;
+        var a = nodes[members[member].a], b = nodes[members[member].b];
+        p.member = member;
+        p.t = (x - a.x) / (b.x - a.x);
+        p.y = y;
+      });
+    });
+    return sim;
+  }
+
+  // The members a vehicle will drive on, from the near bank until the road ends; at(member, x, y) is
+  // called for every pixel of it.
+  function traceRoad(s, at) {
+    var probe = { x: s.level.leftX, y: s.level.bankY, member: -1 };
+    var road = [];
+    for (; probe.x < s.level.rightX; probe.x++) {
+      var last = probe.member;
+      probe.member = findRoad(s, probe);
+      if (probe.member < 0) break;
+      if (probe.member !== last) road.push(probe.member);
+      probe.y = roadY(s, s.members[probe.member], probe.x);
+      if (at) at(probe.member, probe.x, probe.y);
+    }
+    return road;
+  }
+
+  // Snow lies on the road. Without road below, a pile has member -1 and falls when the test starts.
+  function placeSnow(s) {
+    var level = s.level, slope = (farY(level) - level.bankY) / (level.rightX - level.leftX);
+    return (level.snow || []).map(function (p) {
+      return { x: level.leftX + p.at, y: level.bankY + slope * p.at, weight: p.weight, member: -1, t: 0, vy: 0 };
+    });
+  }
+
+  // Each pile loads the ends of its beam, and falls when that beam breaks.
+  function moveSnow(s, p) {
+    var m = p.member >= 0 ? s.members[p.member] : null;
+    if (!m || m.broken) {
+      p.member = -1;
+      p.vy += GRAVITY * DT;
+      p.y += p.vy * DT;
+      return;
+    }
+    var a = s.nodes[m.a], b = s.nodes[m.b];
+    p.x = a.x + (b.x - a.x) * p.t;
+    p.y = a.y + (b.y - a.y) * p.t;
+    a.weight += p.weight * (1 - p.t);
+    b.weight += p.weight * p.t;
+  }
+
+  // On ice a climb costs speed, a descent adds speed, and a steep climb sends the vehicle back.
+  function iceSpeed(s, c) {
+    var target = c.speed;
+    if (c.member >= 0 && !c.arrived) {
+      var m = s.members[c.member], a = s.nodes[m.a], b = s.nodes[m.b];
+      var climb = (a.y - b.y) / (b.x - a.x) / ICE_SLOPE;
+      target = c.speed * Math.max(-1, Math.min(2, 1 - climb * Math.abs(climb)));
+    }
+    c.v += (target - c.v) * ICE_GRIP * DT;
+    c.slid = c.v < 0 ? c.slid + DT : 0;
+    if (c.slid > ICE_PATIENCE && s.status === 'running') {
+      s.status = 'failed';
+      s.reason = 'Too steep for ice: a vehicle slid back. Climb in small steps.';
+    }
+    return c.v;
   }
 
   // Height of member m at x, or null when it does not carry a road there.
@@ -134,17 +236,17 @@
       c.x += c.speed * 0.5 * DT;
       return;
     }
-    c.x += c.speed * DT;
+    c.x += (level.ice ? iceSpeed(s, c) : c.speed) * DT;
     if (c.arrived || c.x < level.leftX) return;
     if (c.x >= level.rightX) {
-      if (Math.abs(c.y - level.bankY) > ROAD_STEP) {
+      if (Math.abs(c.y - farY(level)) > ROAD_STEP) {
         s.status = 'failed';
         s.reason = 'The road does not meet the far bank.';
         return;
       }
       c.arrived = true;
       c.member = -1;
-      c.y = level.bankY;
+      c.y = farY(level);
       c.angle = 0;
       return;
     }
@@ -172,6 +274,8 @@
     // 1. Reset loads, then move the vehicles; each shares its weight between the ends of its member.
     for (i = 0; i < nodes.length; i++) nodes[i].weight = 1;
     s.cars.forEach(function (c) { moveVehicle(s, c); });
+    s.snow.forEach(function (p) { moveSnow(s, p); });
+    s.wind = windAt(level, s.t);
     if (s.status !== 'running') return;
 
     // 2. Verlet integration with gravity scaled by load weight.
@@ -184,6 +288,7 @@
       n.px = n.x;
       n.py = n.y;
       n.x += vx;
+      if (s.wind.force) n.x += g * s.wind.force;
       n.y += vy + g * n.weight;
     }
 
@@ -281,6 +386,9 @@
     WATER_Y: WATER_Y,
     MAX_MEMBER: MAX_MEMBER,
     FRAME: FRAME,
+    ICE_SLOPE: ICE_SLOPE,
+    farY: farY,
+    windAt: windAt,
     nodePositions: nodePositions,
     designCost: designCost,
     createSim: createSim,

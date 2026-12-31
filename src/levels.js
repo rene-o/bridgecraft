@@ -1,6 +1,6 @@
 /*
- * Bridgecraft levels. The first ten are beginner levels: basic spans, one
- * or two vehicles, no weather. Each level also carries a reference
+ * Bridgecraft levels. The first ten are beginner levels: basic spans and
+ * no weather. Levels 11 to 20 add wind, snow and ice, one at a time. Each level also carries a reference
  * truss used by the test suite to prove the level can be solved.
  */
 (function (root) {
@@ -21,18 +21,29 @@
     return { type: type, weight: VEHICLES[type].weight, speed: speed, delay: delay };
   }
 
-  function level(id, name, gap, cars, ref, budgetFactor) {
+  // extra: rise (how much higher the far bank is), wind, snow, ice, note (one line shown while building).
+  // wind: [{ at, length (seconds), force (sideways push per joint, minus is to the left) }]
+  // snow: [{ at (px from the near bank), weight }]
+  function level(id, name, gap, cars, ref, budgetFactor, extra) {
     var lvl = {
       id: id,
       name: name,
       leftX: LEFT_X,
       rightX: LEFT_X + gap,
       bankY: BANK_Y,
+      rightY: BANK_Y,
       maxTime: 60,
       cars: cars,
       ref: ref
     };
     lvl.budgetFactor = budgetFactor || 1.3;
+    if (extra) {
+      lvl.rightY = BANK_Y - (extra.rise || 0);
+      lvl.wind = extra.wind;
+      lvl.snow = extra.snow;
+      lvl.ice = extra.ice;
+      lvl.note = extra.note;
+    }
     return lvl;
   }
 
@@ -45,18 +56,20 @@
     var ref = lvl.ref;
     var n = ref.panels;
     var w = (lvl.rightX - lvl.leftX) / n;
+    // The deck climbs to the far bank in steps of the grid.
+    function deckY(i) { return lvl.bankY - Math.round((lvl.bankY - lvl.rightY) * i / n / GRID) * GRID; }
     function gridX(i) { return Math.round((lvl.leftX + i * w) / GRID) * GRID; }
     var joints = [];
     var B = [0];
     var T = [null];
     var i;
     for (i = 1; i < n; i++) {
-      joints.push({ x: gridX(i), y: lvl.bankY });
+      joints.push({ x: gridX(i), y: deckY(i) });
       B[i] = joints.length + 1;
     }
     B[n] = 1;
     for (i = 1; i < n; i++) {
-      joints.push({ x: gridX(i), y: lvl.bankY - ref.depth });
+      joints.push({ x: gridX(i), y: deckY(i) - ref.depth });
       T[i] = joints.length + 1;
     }
     T[0] = null;
@@ -98,7 +111,80 @@
     level(10, 'The big one', 420, [
       vehicle('bus', 55, 0),
       vehicle('truck', 45, 2)
-    ], { panels: 5, depth: 40, mat: 'steel' })
+    ], { panels: 5, depth: 40, mat: 'steel' }),
+
+    // Weather. Each kind gets its own quiet introduction before it is mixed with others.
+    level(11, 'Breezy crossing', 240, [vehicle('car', 60, 0)],
+      { panels: 3, depth: 80, mat: 'wood' }, 1.5, {
+        wind: [{ at: 2.2, length: 1.6, force: 1.6 }],
+        note: 'Wind! When the wind sock lifts, a gust is about to push the bridge sideways.'
+      }),
+    level(12, 'Gusty convoy', 300, [
+      vehicle('bus', 55, 0),
+      vehicle('car', 55, 2)
+    ], { panels: 3, depth: 40, mat: 'steel' }, 1.3, {
+      wind: [{ at: 2.2, length: 1.4, force: 3 }, { at: 5.6, length: 1.4, force: -3 }],
+      note: 'Gusts from both sides now. Watch which way the wind sock points.'
+    }),
+    level(13, 'First snow', 240, [vehicle('car', 60, 0)],
+      { panels: 3, depth: 80, mat: 'wood' }, 1.5, {
+        snow: [{ at: 120, weight: 1.5 }],
+        note: 'Snow is heavy. Make the bridge strong where the pile lies.'
+      }),
+    level(14, 'Snowed under', 320, [
+      vehicle('tractor', 50, 0),
+      vehicle('bus', 50, 2.5)
+    ], { panels: 4, depth: 40, mat: 'steel' }, 1.3, {
+      snow: [{ at: 80, weight: 1.5 }, { at: 240, weight: 2.5 }],
+      note: 'A bigger pile weighs more. The heavy one is near the far bank.'
+    }),
+    level(15, 'Slippery hill', 240, [vehicle('car', 60, 0)],
+      { panels: 3, depth: 60, mat: 'wood' }, 1.5, {
+        rise: 40, ice: true,
+        note: 'Ice! Vehicles slide back on steep beams. Climb in small steps.'
+      }),
+    level(16, 'Icy climb', 340, [
+      vehicle('tractor', 55, 0),
+      vehicle('bus', 55, 3.2)
+    ], { panels: 4, depth: 40, mat: 'steel' }, 1.3, {
+      rise: 60, ice: true,
+      note: 'A higher bank and a heavy bus. Red road is too steep for ice.'
+    }),
+    level(17, 'Rush hour', 360, [
+      vehicle('car', 60, 0),
+      vehicle('tractor', 55, 1.5),
+      vehicle('bus', 55, 3),
+      vehicle('truck', 50, 5)
+    ], { panels: 4, depth: 40, mat: 'steel' }, 1.3, {
+      note: 'Clear sky, busy road: all four vehicles are on the bridge together.'
+    }),
+    level(18, 'Snowstorm', 360, [
+      vehicle('bus', 55, 0),
+      vehicle('tractor', 55, 2)
+    ], { panels: 4, depth: 60, mat: 'steel' }, 1.3, {
+      wind: [{ at: 2.4, length: 1.5, force: 2.5 }, { at: 6, length: 1.5, force: -2.5 }],
+      snow: [{ at: 120, weight: 1.5 }, { at: 260, weight: 1.5 }],
+      note: 'Snow and wind together: heavy piles, then a push from the side.'
+    }),
+    level(19, 'Frozen pass', 360, [
+      vehicle('truck', 55, 0),
+      vehicle('car', 55, 3.2)
+    ], { panels: 5, depth: 60, mat: 'steel' }, 1.3, {
+      rise: 60, ice: true,
+      snow: [{ at: 180, weight: 2 }],
+      note: 'Snow on an icy climb. Keep the road gentle and strong in the middle.'
+    }),
+    level(20, 'Wild winter', 400, [
+      vehicle('car', 60, 0),
+      vehicle('tractor', 55, 2),
+      vehicle('bus', 55, 4),
+      vehicle('truck', 55, 6.5)
+    ], { panels: 4, depth: 40, mat: 'steel' }, 1.3, {
+      rise: 40, ice: true,
+      wind: [{ at: 3, length: 1.5, force: 1.5 }, { at: 8, length: 1.5, force: -1.5 }, { at: 13, length: 1.5, force: 1.5 }],
+      snow: [{ at: 120, weight: 0.8 }, { at: 280, weight: 0.8 }],
+      note: 'Wind, snow and ice, and all four vehicles. Good luck!'
+    })
   ];
 
   var Phys = root.Physics;
