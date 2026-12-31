@@ -78,7 +78,7 @@
   var LEVELS = [
     level(1, 'First crossing', 140, [vehicle('car', 70, 0)], { panels: 2, depth: 40, mat: 'wood' }, 1.5),
     level(2, 'A little longer', 220, [vehicle('car', 70, 0)], { panels: 3, depth: 60, mat: 'wood' }, 1.5),
-    level(3, 'Two cars', 240, [
+    level(3, 'Car and tractor', 240, [
       vehicle('car', 70, 0),
       vehicle('tractor', 60, 2)
     ], { panels: 3, depth: 60, mat: 'wood' }, 1.5),
