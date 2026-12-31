@@ -43,8 +43,10 @@ Browser playtest (run it on Colab or a laptop, not on the Raspberry Pi):
 - Road beams get planks once the road from the near bank reaches them (`sim.road`), also while building.
 - After a test is decided, `Physics.coast` keeps things falling for about a second before the card appears (`LOSS_PAUSE`, `WIN_PAUSE` in game.js). It cannot change the outcome.
 - Sound starts only after a tap (iOS rule): `unlock` in sound.js runs on every tap and also wakes the sound after a call. An iPhone on silent mode plays nothing.
-- The camera fits the river of the current level (`VIEW_*` in game.js), upright and sideways. While building the player can zoom up to 4x: pinch, + and - buttons, or mouse wheel. Two fingers move the view, and so does one finger that starts on an empty spot. A test always shows the whole bridge.
+- The camera fits the river of the current level (`VIEW_*` in game.js), upright and sideways. While building the player can zoom up to 4x: pinch, + and - buttons, or mouse wheel. Two fingers move the view, and so does one finger that starts on an empty spot when zoomed in. A test always shows the whole bridge.
 - Dragging from a joint to an empty spot adds the joint and the beam, as one undo step. The preview shows where it lands, red when it is not possible.
+- Magnifier: `drawLens` copies the part of the canvas under a finger to a circle above it (beside it near the top). Touch only, not for a mouse.
+- A finger that slides from an empty spot places the joint where it lifts. When zoomed in this needs a short hold first, because a quick slide moves the view.
 - Holding a joint for 0.35 s (`HOLD`) picks it up; it only goes to spots where all its beams stay possible. One undo step.
 - The first break of a test (`sim.firstBreak`) plays in slow motion with the camera on it (`SLOW_*` in game.js). Slow motion only runs fewer physics steps per frame, so results do not change. The beam stays marked on the build screen until the design changes.
 - Updates: after `CACHE` in sw.js changes, an open game loads the new version past the browser cache, then reloads on the menu, or as soon as the player returns there.

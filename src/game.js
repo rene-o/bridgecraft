@@ -11,6 +11,7 @@
   var FX = window.Effects;
   var Snd = window.Sound;
   var HOLD = 0.35;                          // seconds on a joint before it can be moved
+  var LENS_R = 62, LENS_ZOOM = 1.7, LENS_DELAY = 0.12;   // magnifier above the finger: pixels, factor, seconds
   var SLOW_TIME = 2.2, SLOW_RATE = 0.12;    // slow motion at the first break: real seconds, speed
   var SLOW_ZOOM = 1;                        // extra zoom on the break
   var LOSS_PAUSE = 1.1, WIN_PAUSE = 0.6;    // seconds between the end of a test and its card
@@ -409,7 +410,7 @@
     var reach = e.pointerType === 'mouse' ? lim.node : lim.touch;
     var n = hitNode(p, reach);
     state.pointer = {
-      id: e.pointerId, start: p, cur: p, moved: false, since: performance.now(), sx: e.clientX, sy: e.clientY,
+      id: e.pointerId, start: p, cur: p, moved: false, mode: null, touch: e.pointerType === 'touch', cx: e.clientX, cy: e.clientY, since: performance.now(), sx: e.clientX, sy: e.clientY,
       join: Math.min(reach, 18)   // below one grid step, so the spot next to a joint stays free
     };
     if (n >= 0) state.drag = { from: n };
@@ -432,6 +433,8 @@
     }
     var ptr = state.pointer;
     if (!ptr || e.pointerId !== ptr.id) return;
+    ptr.cx = e.clientX;
+    ptr.cy = e.clientY;
     var p = toWorld(e);
     if (Math.hypot(p.x - ptr.start.x, p.y - ptr.start.y) > limits().move) ptr.moved = true;
     if (state.moving) {
@@ -439,7 +442,15 @@
       if (ptr.moved) moveTo(p);
       return;
     }
-    if (ptr.moved && !state.drag) {
+    // From an empty spot: slide to the exact place for a new joint, or move the view when zoomed in.
+    // Holding the finger still first always means placing.
+    if (ptr.moved && !state.drag && !ptr.mode) {
+      var held = performance.now() - ptr.since > HOLD * 1000;
+      ptr.mode = held || (state.zoom <= 1 && state.pending && state.pending.kind === 'empty') ? 'aim' : 'pan';
+      if (ptr.mode === 'pan') state.pending = null;
+    }
+    if (ptr.mode === 'aim') state.pending = { kind: 'empty', at: snap(p) };
+    if (ptr.mode === 'pan') {
       zoomTo(state.zoom, ptr.sx, ptr.sy, e.clientX, e.clientY);
       ptr.sx = e.clientX;
       ptr.sy = e.clientY;
@@ -459,6 +470,8 @@
     var p = toWorld(e);
     if (state.moving) {
       endMove(true);
+    } else if (state.pointer.mode === 'aim') {
+      placeJoint(state.pending.at);
     } else if (state.pointer.moved) {
       if (state.drag) {
         var end = dragEnd(p);
@@ -1175,17 +1188,52 @@
           });
         }
       }
-      if (state.pending && state.pending.kind === 'empty' && state.pointer && !state.pointer.moved) {
-        var s = snap(state.pointer.cur);
-        ctx.fillStyle = 'rgba(255,255,255,0.8)';
+      // The joint that lifting the finger will place.
+      if (state.pending && state.pending.kind === 'empty' && state.pointer) {
+        var spot = state.pending.at, free = !spotProblem(spot) && hitNode(spot) < 0;
+        ctx.globalAlpha = 0.7;
+        if (free) drawJoint(spot, false);
+        ctx.globalAlpha = 1;
+        ctx.strokeStyle = free ? '#ffffff' : '#d8392b';
+        ctx.lineWidth = 3;
         ctx.beginPath();
-        ctx.arc(s.x, s.y, 3, 0, Math.PI * 2);
-        ctx.fill();
+        ctx.arc(spot.x, spot.y, 13, 0, Math.PI * 2);
+        ctx.stroke();
       }
+      drawLens();
     } else if (state.sim) {
       drawTestScene(state.sim);
     }
     drawFlash(t);
+  }
+
+  // A finger hides the spot it touches, so a magnified copy of it floats above (or beside) the finger.
+  function drawLens() {
+    var ptr = state.pointer;
+    if (!ptr || !ptr.touch || ptr.mode === 'pan') return;
+    if (!ptr.moved && performance.now() - ptr.since < LENS_DELAY * 1000) return;
+    var w = window.innerWidth, dpr = state.dpr, r = LENS_R;
+    var x = Math.max(r + 8, Math.min(w - r - 8, ptr.cx)), y = ptr.cy - r - 46;
+    if (y < r + 8) {   // no room above: beside the finger, on the wider side
+      x = ptr.cx + (ptr.cx > w / 2 ? -1 : 1) * (r + 52);
+      y = Math.max(r + 48, ptr.cy);
+    }
+    var part = r / LENS_ZOOM;
+    ctx.save();
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.beginPath();
+    ctx.arc(x, y, r, 0, Math.PI * 2);
+    ctx.save();
+    ctx.clip();
+    ctx.drawImage(canvas, (ptr.cx - part) * dpr, (ptr.cy - part) * dpr, part * 2 * dpr, part * 2 * dpr, x - r, y - r, r * 2, r * 2);
+    ctx.restore();
+    ctx.strokeStyle = 'rgba(30,50,65,0.55)';
+    ctx.lineWidth = 7;
+    ctx.stroke();
+    ctx.strokeStyle = '#fffdf6';
+    ctx.lineWidth = 4;
+    ctx.stroke();
+    ctx.restore();
   }
 
   function drawTestScene(s) {

@@ -285,6 +285,17 @@ async function play(page, cdp, lv, tag = '') {
     await drag(260, 390, 320, 430);
     await drag(260, 390, 260, 430);
     await expect('2/5', 'level 1 with drags');
+    // Slide from one empty spot to another: the joint lands where the finger lifts; the magnifier shows it.
+    const [from, to] = await page.evaluate((ps) => ps.map(bridgecraftToScreen), [{ x: 220, y: 330 }, { x: 300, y: 310 }]);
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [from] });
+    for (const q of [{ x: (from.x + to.x) / 2, y: from.y }, to]) await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [q] });
+    await page.waitForTimeout(80);
+    await page.screenshot({ path: path.join(out, `${engine}-lens.png`) });
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+    await expect('3/5', 'sliding to a spot');
+    const slid = await page.evaluate(() => bridgecraftDesign().joints[2]);
+    if (!slid || slid.x !== 300 || slid.y !== 310) failures.push(`sliding places the joint at ${JSON.stringify(slid)}`);
+    await page.click('#undo-btn');
     // Hold the top joint, then move it: beams stay, undo puts it back, impossible spots are refused.
     const hold = async (ax, ay, bx, by) => {
       const [a, b] = await page.evaluate((ps) => ps.map(bridgecraftToScreen), [{ x: ax, y: ay }, { x: bx, y: by }]);
