@@ -12,7 +12,7 @@ const playwright = require('playwright');
 const ROOT = path.join(__dirname, '..');
 const PHONE = { width: 852, height: 393 };   // iPhone 15 Pro, landscape
 const PHONES = [PHONE, { width: 667, height: 375 }, { width: 568, height: 320 }, { width: 932, height: 430 }];
-const WORKERS = 4;
+const WORKERS = 7;
 const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.json': 'application/json', '.svg': 'image/svg+xml', '.png': 'image/png' };
 
 const out = process.argv[2] || 'shots';
@@ -44,6 +44,7 @@ function checkLayout(page, where) {
       for (const [other, q] of boxes) {
         if (r.left < q.right - 0.5 && q.left < r.right - 0.5 && r.top < q.bottom - 0.5 && q.top < r.bottom - 0.5) bad.push(name + ' overlaps ' + other);
       }
+      if (/^(note|hint)$/.test(el.id) && r.top < bridgecraftToScreen({ x: 0, y: 430 }).y + 6) bad.push(name + ' covers the deck');
       boxes.push([name, r]);
     }
     return bad;
@@ -107,6 +108,7 @@ async function play(page, cdp, lv) {
   await checkLayout(page, `L${lv.id} result`);
   if (lv.id === 1 || lv.id === 20) await shot(`L${lv.id}-result`);
   await page.click('#result-secondary');
+  if (await page.isVisible('#hint')) failures.push(`L${lv.id}: the hint stays after a win`);
   await page.click('#menu-btn');
   if (!(await page.evaluate((id) => { const b = document.querySelectorAll('.level-btn')[id]; return !b || !b.disabled; }, lv.id))) failures.push(`L${lv.id}: the next level stays locked`);
 }
@@ -120,8 +122,16 @@ async function play(page, cdp, lv) {
   // Independent jobs, shared by a few workers.
   const jobs = [];
   async function menus(size) {
-    const page = await open(browser, url, size, 19);
+    const page = await open(browser, url, size, 0);
     const name = `${size.width}x${size.height}`;
+    // A new player sees the hint in level 1.
+    await page.click('.level-btn:nth-child(1)');
+    if (!(await page.isVisible('#hint'))) failures.push('L1: a new player gets no hint');
+    await checkLayout(page, `hint ${name}`);
+    await page.screenshot({ path: path.join(out, `${engine}-hint-${name}.png`) });
+    await page.evaluate(() => localStorage.setItem('bridgecraft.progress.v1', JSON.stringify({ done: Object.fromEntries(Levels.LEVELS.slice(1).map((l, i) => [i + 1, true])) })));
+    await page.reload();
+    await page.waitForTimeout(300);
     await checkLayout(page, `menu ${name}`);
     await page.screenshot({ path: path.join(out, `${engine}-menu-${name}.png`) });
     const count = await page.evaluate(() => Levels.LEVELS.length);

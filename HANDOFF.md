@@ -37,6 +37,7 @@ Browser playtest (run it on Colab or a laptop, not on the Raspberry Pi):
 - Beams are at most 120 px long. Without this limit two long beams cross any river.
 - Joints sit on a 20 px grid lined up with the deck, between y=230 and the deck (y=430). Below y=470 is the river.
 - Far bank: `rightY` can be higher than `bankY` (`rise` in levels.js). Joints cannot be placed inside the far bank.
+- Level 1 shows a hint (`#hint` in index.html: a flat row breaks, triangles hold) until it is won.
 - The camera zooms to the river of the current level (`VIEW_*` in game.js). The menu plays level 6's reference bridge behind the buttons.
 
 ## Weather (levels 11 to 20)
@@ -55,7 +56,7 @@ Order: wind (11, 12), snow (13, 14), ice (15, 16), all four vehicles in clear we
 2. Test on a real iPhone in Safari (touch, layout, home-screen install).
 3. Art pass: deck planks, anchor plates, vehicle wheels turning, dust/particles, sound, title art.
 4. Physics feel: playtest with humans. Free-form bridges cost about half of the budget or less, so budgets can be tightened if it is too easy. Adjust `ITERATIONS`, `GRAVITY`, capacities or budgets as needed.
-5. UI: a first-level hint (a flat row of beams breaks, triangles hold). Phones in portrait only get a "turn your phone" screen.
+5. UI: phones in portrait only get a "turn your phone" screen.
 6. Optional: a level editor, and daily challenge.
 
 ## Design notes for the next person

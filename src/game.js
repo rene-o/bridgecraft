@@ -29,6 +29,7 @@
     budget: document.getElementById('budget'),
     message: document.getElementById('message'),
     note: document.getElementById('note'),
+    hint: document.getElementById('hint'),
     matBtn: document.getElementById('mat-btn'),
     undoBtn: document.getElementById('undo-btn'),
     clearBtn: document.getElementById('clear-btn'),
@@ -361,11 +362,13 @@
   function showNote() {
     ui.note.textContent = state.level.note || '';
     ui.note.hidden = !state.level.note;
+    ui.hint.hidden = state.level.id !== 1 || !!progress.done[1];
   }
 
   function startTest() {
     state.screen = 'test';
     ui.note.hidden = true;
+    ui.hint.hidden = true;
     state.sim = P.createSim(state.level, design());
     state.pointer = null;
     state.drag = null;

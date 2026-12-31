@@ -54,6 +54,11 @@
     #note { position: fixed; bottom: calc(env(safe-area-inset-bottom, 0px) + 72px); left: 50%; transform: translateX(-50%);
       background: rgba(255,253,246,0.94); color: #2d3e48; padding: 7px 14px; border-radius: 10px; font-size: 14px; font-weight: 600;
       pointer-events: none; white-space: nowrap; }
+    #hint { position: fixed; bottom: calc(env(safe-area-inset-bottom, 0px) + 68px); left: 50%; transform: translateX(-50%);
+      display: flex; gap: 18px; background: rgba(255,253,246,0.94); color: #2d3e48; padding: 5px 16px; border-radius: 12px;
+      font-size: 14px; font-weight: 600; pointer-events: none; white-space: nowrap; }
+    #hint span { display: flex; align-items: center; gap: 8px; }
+    #hint svg { display: block; }
     #result { position: fixed; inset: 0; background: rgba(15,30,40,0.35); display: flex; align-items: center; justify-content: center; padding: 20px; }
     .card { background: #fffdf6; border-radius: 18px; padding: 22px 22px 18px; width: min(340px, 100%); box-shadow: 0 10px 0 rgba(0,0,0,0.12); }
     .card h2 { margin: 0 0 8px; font-size: 22px; }
@@ -78,6 +83,22 @@
     </div>
     <div id="message" hidden></div>
     <div id="note" hidden></div>
+    <div id="hint" hidden>
+      <span>
+        <svg width="70" height="38" viewBox="0 0 70 38" fill="none" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M4 14 L31 27 M39 27 L66 14" stroke="#b27a44" stroke-width="5"/>
+          <path d="M30 6 L40 16 M40 6 L30 16" stroke="#d8392b" stroke-width="3.5"/>
+        </svg>
+        A flat row breaks
+      </span>
+      <span>
+        <svg width="70" height="38" viewBox="0 0 70 38" fill="none" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M4 32 H66 L35 6 Z M35 6 V32" stroke="#b27a44" stroke-width="5"/>
+          <path d="M55 9 L59 13 L66 4" stroke="#3d8b5a" stroke-width="3.5"/>
+        </svg>
+        Triangles hold
+      </span>
+    </div>
     <div id="bottom">
       <button id="menu-btn" class="pill" type="button">Levels</button>
       <button id="mat-btn" class="pill" type="button" aria-pressed="false">Wood</button>
