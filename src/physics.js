@@ -363,6 +363,25 @@
     return s;
   }
 
+  // Keeps a decided test moving for show: things fall and sink, the outcome stays as it is.
+  function coast(s) {
+    var status = s.status, reason = s.reason;
+    for (var k = 0; k < SUBSTEPS; k++) {
+      s.status = 'running';
+      substep(s);
+    }
+    s.status = status;
+    s.reason = reason;
+    s.cars.concat(s.snow).forEach(function (o) {
+      if (o.y > WATER_Y) o.vy = Math.min(o.vy, 70);
+    });
+    s.nodes.forEach(function (n) {
+      if (n.fixed || n.y < WATER_Y) return;
+      n.px = n.x - (n.x - n.px) * 0.8;
+      n.py = n.y - (n.y - n.py) * 0.8;
+    });
+  }
+
   // Headless run for tests and level checks.
   function simulate(level, design) {
     var s = createSim(level, design);
@@ -393,6 +412,7 @@
     designCost: designCost,
     createSim: createSim,
     stepFrame: stepFrame,
+    coast: coast,
     simulate: simulate
   };
 

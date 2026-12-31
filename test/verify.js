@@ -120,5 +120,14 @@ check(Math.abs(peak(l4.reference) - peak(flipped)) < 0.05 * peak(l4.reference), 
 const air = { joints: [{ x: 240, y: 130 }, { x: 260, y: 130 }], members: [{ a: 2, b: 3, mat: 'steel' }] };
 check(!Physics.simulate(Levels.LEVELS[0], air).ok, 'a road in mid-air can be used');
 
+// The show after a test (falling, sinking) never changes its outcome.
+for (const d of [l15.reference, steep, { joints: [], members: [] }]) {
+  const s = Physics.createSim(l15, d);
+  while (s.status === 'running') Physics.stepFrame(s);
+  const before = s.status + s.reason;
+  for (let i = 0; i < 70; i++) Physics.coast(s);
+  check(before === s.status + s.reason, 'the outcome changes after the test');
+}
+
 console.log(failures ? failures + ' failure(s)' : 'all checks passed');
 process.exitCode = failures ? 1 : 0;

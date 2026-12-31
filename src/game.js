@@ -8,6 +8,8 @@
   var P = window.Physics;
   var L = window.Levels;
   var W = window.Weather;
+  var FX = window.Effects;
+  var LOSS_PAUSE = 1.1, WIN_PAUSE = 0.6;    // seconds between the end of a test and its card
   var VIEW_TOP = 200, VIEW_BOTTOM = 580;   // world heights that are always visible
   var VIEW_SIDE = 110;                      // bank shown on each side of the river
   var MENU_LEVEL = L.LEVELS[5];             // its reference bridge plays behind the menu
@@ -61,6 +63,7 @@
     history: [],
     plan: null,   // untouched simulation of the current design: where the road and the snow are
     acc: 0,
+    ended: 0,     // seconds since the test was decided
     view: null
   };
 
@@ -320,6 +323,7 @@
     state.level = MENU_LEVEL;
     state.sim = P.createSim(MENU_LEVEL, MENU_LEVEL.reference);
     state.acc = 0;
+    FX.reset();
     resize();
     ui.result.hidden = true;
     ui.build.hidden = true;
@@ -381,6 +385,18 @@
     ui.message.hidden = true;
     state.flash = null;
     state.acc = 0;
+    state.ended = 0;
+    FX.reset();
+  }
+
+  // The bridge keeps moving for a moment before the card covers it.
+  function afterTest(dt) {
+    state.ended += dt;
+    while (state.acc >= P.FRAME - 1e-6) {
+      P.coast(state.sim);
+      state.acc -= P.FRAME;
+    }
+    if (state.ended > (state.sim.status === 'won' ? WIN_PAUSE : LOSS_PAUSE)) finishTest();
   }
 
   function finishTest() {
@@ -412,6 +428,7 @@
   function backToBuild() {
     state.screen = 'build';
     state.sim = null;
+    FX.reset();
     ui.result.hidden = true;
     ui.testBtn.disabled = false;
     showNote();
@@ -514,6 +531,37 @@
     // reflection shimmer under the deck
     ctx.fillStyle = 'rgba(255,255,255,0.08)';
     ctx.fillRect(lv.leftX, P.WATER_Y + 4, lv.rightX - lv.leftX, 10);
+  }
+
+  // Water in front of whatever fell in, so it looks sunk.
+  function drawWaterFront() {
+    var lv = state.level;
+    ctx.fillStyle = 'rgba(52,138,176,0.62)';
+    ctx.fillRect(lv.leftX + 2, P.WATER_Y + 3, lv.rightX - lv.leftX - 4, state.view.y1 - P.WATER_Y);
+  }
+
+  // Planks on the beams the vehicles drive on. A beam only gets them once the road reaches it.
+  function drawPlanks(s) {
+    s.road.forEach(function (i) {
+      var m = s.members[i];
+      if (m.broken) return;
+      var a = s.nodes[m.a], b = s.nodes[m.b];
+      if (b.x < a.x) { var swap = a; a = b; b = swap; }
+      var len = Math.hypot(b.x - a.x, b.y - a.y);
+      var count = Math.max(1, Math.round(len / 9)), w = len / count;
+      ctx.save();
+      ctx.translate(a.x, a.y);
+      ctx.rotate(Math.atan2(b.y - a.y, b.x - a.x));
+      ctx.fillStyle = '#6b4826';
+      ctx.fillRect(0, -6, len, 5);
+      for (var shade = 0; shade < 2; shade++) {
+        ctx.fillStyle = shade ? '#d9a868' : '#c8935a';
+        ctx.beginPath();
+        for (var k = shade; k < count; k += 2) ctx.rect(k * w + 0.6, -6, w - 1.2, 4);
+        ctx.fill();
+      }
+      ctx.restore();
+    });
   }
 
   function drawBank(x0, x1, edgeX, top, dir, t, wind) {
@@ -682,7 +730,7 @@
     ctx.stroke();
   }
 
-  var ROAD_TOP = 4;   // half a beam: wheels stand on the member, not on its centre line
+  var ROAD_TOP = 6;   // wheels stand on the planks, not on the centre line of the beam
   var CAR_COLORS = ['#e0a33b', '#c9513f', '#4f8fbf', '#7aa95c'];
 
   // Each vehicle has its own silhouette; origin is the centre of the deck contact.
@@ -703,7 +751,7 @@
       roundRect(-hw, -20, v.length, 12, 4); ctx.fill(); ctx.stroke();
       roundRect(-hw * 0.5, -28, v.length * 0.5, 9, 4); ctx.fill(); ctx.stroke();
       glass(-hw * 0.45, -26, v.length * 0.4, 6);
-      wheels([-hw * 0.6, hw * 0.6], -4.5, 4.5);
+      wheels([-hw * 0.6, hw * 0.6], -4.5, 4.5, x);
     } else if (type === 'tractor') {
       ctx.scale(-1, 1);   // drawn facing left; vehicles drive to the right
       roundRect(-hw, -22, v.length * 0.62, 14, 3); ctx.fill(); ctx.stroke();
@@ -712,15 +760,15 @@
       ctx.fillRect(-hw, -28, 3, 6);
       glass(-hw * 0.1 + 3, -32, v.length * 0.22, 6);
       ctx.fillStyle = color;
-      wheels([hw * 0.45], -8, 8);
-      wheels([-hw * 0.65], -5.5, 5.5);
+      wheels([hw * 0.45], -8, 8, -x);
+      wheels([-hw * 0.65], -5.5, 5.5, -x);
     } else if (type === 'bus') {
       roundRect(-hw, -34, v.length, 26, 5); ctx.fill(); ctx.stroke();
       for (var i = 0; i < 4; i++) glass(-hw + 6 + i * 12, -30, 9, 9);
       glass(hw - 12, -30, 7, 9);
       ctx.fillStyle = '#2b2b2b';
       ctx.fillRect(-hw, -13, v.length, 3);
-      wheels([-hw * 0.6, hw * 0.55], -5, 5);
+      wheels([-hw * 0.6, hw * 0.55], -5, 5, x);
     } else {
       ctx.scale(-1, 1);
       roundRect(-hw, -26, v.length * 0.55, 20, 3); ctx.fill(); ctx.stroke();
@@ -728,7 +776,7 @@
       ctx.fillStyle = '#8f8f8f';
       roundRect(-hw * 0.1, -24, v.length * 0.55, 18, 2); ctx.fill(); ctx.stroke();
       ctx.fillStyle = color;
-      wheels([-hw * 0.6, hw * 0.25, hw * 0.65], -5, 5);
+      wheels([-hw * 0.6, hw * 0.25, hw * 0.65], -5, 5, -x);
     }
     ctx.restore();
   }
@@ -739,12 +787,27 @@
     ctx.fill();
   }
 
-  function wheels(xs, y, r) {
-    ctx.fillStyle = '#2b2b2b';
+  // way is the distance driven (negative in a mirrored drawing); it turns the wheels.
+  function wheels(xs, y, r, way) {
+    var turn = way / r;
     xs.forEach(function (x) {
+      ctx.fillStyle = '#2b2b2b';
       ctx.beginPath();
       ctx.arc(x, y, r, 0, Math.PI * 2);
       ctx.fill();
+      ctx.fillStyle = '#d5d2c8';
+      ctx.beginPath();
+      ctx.arc(x, y, r * 0.62, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.strokeStyle = '#4a4a48';
+      ctx.lineWidth = Math.max(1, r * 0.22);
+      ctx.beginPath();
+      for (var k = 0; k < 2; k++) {
+        var dx = Math.cos(turn + k * Math.PI / 2) * r * 0.62, dy = Math.sin(turn + k * Math.PI / 2) * r * 0.62;
+        ctx.moveTo(x - dx, y - dy);
+        ctx.lineTo(x + dx, y + dy);
+      }
+      ctx.stroke();
     });
   }
 
@@ -797,12 +860,13 @@
     if (state.screen === 'build') {
       drawBuildHelpers();
       var list = nodes();
+      if (!state.plan) state.plan = P.createSim(lv, design());
       drawDesign(list, null, null);
+      drawPlanks(state.plan);
       // joints
       for (var i = 2; i < list.length; i++) drawJoint(list[i], false);
       drawJoint(list[0], true);
       drawJoint(list[1], true);
-      if (!state.plan) state.plan = P.createSim(lv, design());
       drawIce(state.plan);
       state.plan.snow.forEach(function (p) { W.pile(ctx, p, p.member >= 0); });
       // rubber-band preview
@@ -845,14 +909,28 @@
       ctx.stroke();
       ctx.restore();
     });
+    drawPlanks(s);
     s.nodes.forEach(function (n, i) {
       drawJoint(n, i < 2);
     });
     drawIce(s);
     s.snow.forEach(function (p) { W.pile(ctx, p, true); });
     s.cars.forEach(function (c, i) {
+      ctx.save();
+      if (c.falling) {
+        // Below the deck only the river column is open; the banks are in front.
+        var lv = state.level, v = state.view;
+        ctx.beginPath();
+        ctx.rect(v.x0, v.y0, v.x1 - v.x0, lv.rightY - v.y0);
+        ctx.rect(v.x0, lv.rightY, lv.rightX - v.x0, lv.bankY - lv.rightY);
+        ctx.rect(lv.leftX, lv.bankY, lv.rightX - lv.leftX, v.y1 - lv.bankY);
+        ctx.clip();
+      }
       drawVehicle(c.type, c.x, c.y - ROAD_TOP, c.angle, CAR_COLORS[i % CAR_COLORS.length]);
+      ctx.restore();
     });
+    drawWaterFront();
+    FX.draw(ctx);
   }
 
   function drawFlash(t) {
@@ -877,8 +955,12 @@
         P.stepFrame(state.sim);
         state.acc -= P.FRAME;
       }
+      if (state.screen === 'test') {
+        FX.watch(state.sim, P.WATER_Y);
+        FX.step(dt);
+      }
       if (state.sim.status !== 'running') {
-        if (state.screen === 'test') finishTest();
+        if (state.screen === 'test') afterTest(dt);
         else state.sim = P.createSim(MENU_LEVEL, MENU_LEVEL.reference);
       }
     }

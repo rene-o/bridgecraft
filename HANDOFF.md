@@ -8,6 +8,7 @@ Bridge-building puzzle game in plain HTML/JS/canvas. Runs in the browser and ins
 - `src/physics.js` position-based truss solver. Members break when load exceeds capacity.
 - `src/levels.js` vehicle catalogue, 10 beginner levels, 10 weather levels, reference truss generator
 - `src/weather.js` weather art only: wind sock, streaks, snow, ice (the rules are in physics.js)
+- `src/effects.js` splash, dust and splinters; only watches the simulation, never changes it
 - `src/game.js` canvas art, input, screens, progress saved to localStorage
 - `sw.js` service worker (offline cache). Bump `CACHE` when any asset changes.
 - `manifest.json`, `icon.svg` home-screen install
@@ -38,6 +39,8 @@ Browser playtest (run it on Colab or a laptop, not on the Raspberry Pi):
 - Joints sit on a 20 px grid lined up with the deck, between y=230 and the deck (y=430). Below y=470 is the river.
 - Far bank: `rightY` can be higher than `bankY` (`rise` in levels.js). Joints cannot be placed inside the far bank.
 - Level 1 shows a hint (`#hint` in index.html: a flat row breaks, triangles hold) until it is won.
+- Road beams get planks once the road from the near bank reaches them (`sim.road`), also while building.
+- After a test is decided, `Physics.coast` keeps things falling for about a second before the card appears (`LOSS_PAUSE`, `WIN_PAUSE` in game.js). It cannot change the outcome.
 - The camera zooms to the river of the current level (`VIEW_*` in game.js). The menu plays level 6's reference bridge behind the buttons.
 
 ## Weather (levels 11 to 20)
@@ -54,7 +57,7 @@ Order: wind (11, 12), snow (13, 14), ice (15, 16), all four vehicles in clear we
 
 1. Published: https://rene-o.github.io/bridgecraft/ is served by GitHub Pages from `main`, so every push to `main` goes live.
 2. Test on a real iPhone in Safari (touch, layout, home-screen install).
-3. Art pass: deck planks, anchor plates, vehicle wheels turning, dust/particles, sound, title art.
+3. Art and sound: anchor plates, title art, sound.
 4. Physics feel: playtest with humans. Free-form bridges cost about half of the budget or less, so budgets can be tightened if it is too easy. Adjust `ITERATIONS`, `GRAVITY`, capacities or budgets as needed.
 5. UI: phones in portrait only get a "turn your phone" screen.
 6. Optional: a level editor, and daily challenge.

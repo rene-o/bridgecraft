@@ -21,6 +21,7 @@ To add it to your iPhone home screen: Safari, Share, Add to Home Screen.
 - `src/physics.js` the truss solver (position-based, breaks members over capacity)
 - `src/levels.js` the level list and reference designs used by the tests
 - `src/weather.js` wind, snow and ice drawings
+- `src/effects.js` splash, dust and splinters
 - `src/game.js` rendering, input and screens
 - `test/verify.js` checks that every level's reference bridge passes, fits the budget and can be built by hand
 - `test/margin.js` shows how close each reference bridge is to breaking

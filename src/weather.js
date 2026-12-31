@@ -76,7 +76,7 @@
   // A drift lying on the road; a heavier pile is wider and taller.
   function pile(ctx, p, landed) {
     var w = 16 + p.weight * 9, h = 9 + p.weight * 6;
-    var y = p.y - (landed ? 3 : 0);
+    var y = p.y - (landed ? 5 : 0);
     ctx.save();
     ctx.globalAlpha = landed ? 1 : 0.75;
     ctx.fillStyle = '#ffffff';
@@ -107,11 +107,11 @@
     ctx.rotate(Math.atan2(dy, dx));
     var len = Math.hypot(dx, dy);
     ctx.lineCap = 'round';
-    ctx.lineWidth = 4;
+    ctx.lineWidth = 3;
     ctx.strokeStyle = steep ? '#d8392b' : '#c4f1ff';
     ctx.beginPath();
-    ctx.moveTo(8, -4);
-    ctx.lineTo(len - 8, -4);
+    ctx.moveTo(8, -5);
+    ctx.lineTo(len - 8, -5);
     ctx.stroke();
     ctx.lineWidth = steep ? 3 : 1.5;
     ctx.strokeStyle = steep ? '#d8392b' : '#ffffff';
@@ -122,8 +122,8 @@
         ctx.lineTo(x, -14);
         ctx.lineTo(x + 6, -9);
       } else {
-        ctx.moveTo(x, -5);
-        ctx.lineTo(x + 6, -5);
+        ctx.moveTo(x, -6);
+        ctx.lineTo(x + 6, -6);
       }
     }
     ctx.stroke();
