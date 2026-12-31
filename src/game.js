@@ -9,6 +9,7 @@
   var L = window.Levels;
   var W = window.Weather;
   var FX = window.Effects;
+  var Snd = window.Sound;
   var LOSS_PAUSE = 1.1, WIN_PAUSE = 0.6;    // seconds between the end of a test and its card
   var VIEW_TOP = 200, VIEW_BOTTOM = 580;   // world heights that are always visible
   var VIEW_SIDE = 110;                      // bank shown on each side of the river
@@ -36,6 +37,7 @@
     undoBtn: document.getElementById('undo-btn'),
     clearBtn: document.getElementById('clear-btn'),
     testBtn: document.getElementById('test-btn'),
+    mute: document.getElementById('mute'),
     menuBtn: document.getElementById('menu-btn'),
     result: document.getElementById('result'),
     resultTitle: document.getElementById('result-title'),
@@ -199,12 +201,14 @@
     if (inRock(p)) return flash('That is solid rock.');
     if (hitNode(p) >= 0) return;
     remember();
+    Snd.play('joint');
     state.joints.push(p);
   }
 
   function removeNode(idx) {
     if (idx < 2) return;
     remember();
+    Snd.play('remove');
     state.members = state.members.filter(function (m) { return m.a !== idx && m.b !== idx; });
     state.members = state.members.map(function (m) {
       return {
@@ -229,11 +233,13 @@
     var cost = len * P.MATERIALS[state.mat].costPerPx;
     if (cost > remaining() + 1e-9) return flash('Not enough budget for that member.');
     remember();
+    Snd.play('beam');
     state.members.push({ a: a, b: b, mat: state.mat });
   }
 
   function removeMember(idx) {
     remember();
+    Snd.play('remove');
     state.members.splice(idx, 1);
   }
 
@@ -297,12 +303,19 @@
   ui.clearBtn.addEventListener('click', function () {
     if (!state.joints.length && !state.members.length) return;
     remember();
+    Snd.play('remove');
     state.joints = [];
     state.members = [];
     refreshHud();
   });
   ui.testBtn.addEventListener('click', startTest);
   ui.menuBtn.addEventListener('click', showMenu);
+  function showMute() { ui.mute.setAttribute('aria-pressed', Snd.isMuted() ? 'true' : 'false'); }
+  ui.mute.addEventListener('click', function () {
+    Snd.setMuted(!Snd.isMuted());
+    showMute();
+  });
+  showMute();
 
   function refreshHud() {
     var lv = state.level;
@@ -391,6 +404,7 @@
 
   // The bridge keeps moving for a moment before the card covers it.
   function afterTest(dt) {
+    if (!state.ended && state.sim.status === 'won') Snd.play('win');
     state.ended += dt;
     while (state.acc >= P.FRAME - 1e-6) {
       P.coast(state.sim);
@@ -956,7 +970,15 @@
         state.acc -= P.FRAME;
       }
       if (state.screen === 'test') {
-        FX.watch(state.sim, P.WATER_Y);
+        var heard = {};   // one sound of each kind per frame, however much breaks at once
+        FX.watch(state.sim, P.WATER_Y).forEach(function (e) {
+          if (e.kind === 'break') heard.snap = true;
+          if (e.kind === 'splash' && e.size > 0.5) heard.splash = true;
+        });
+        Object.keys(heard).forEach(function (name) { Snd.play(name); });
+        if (state.sim.status === 'running') {
+          Snd.creak(state.sim.members.reduce(function (top, m) { return m.broken ? top : Math.max(top, m.load / m.strength); }, 0));
+        }
         FX.step(dt);
       }
       if (state.sim.status !== 'running') {

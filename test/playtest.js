@@ -102,6 +102,7 @@ async function play(page, cdp, lv) {
     await shot(`L${lv.id}-test2`);
   }
   await page.waitForSelector('#result:not([hidden])', { timeout: 90000 });
+  if (!(await page.evaluate(() => Sound.played.win))) failures.push(`L${lv.id}: no sound for winning`);
   const title = await page.innerText('#result-title');
   console.log(`${engine} L${lv.id}: ${title} | ${budget} | ${await page.innerText('#result-text')}`);
   if (title !== 'Bridge holds!') failures.push(`L${lv.id}: ${title}`);
@@ -121,9 +122,37 @@ async function play(page, cdp, lv) {
 
   // Independent jobs, shared by a few workers.
   const jobs = [];
+  // Level 4 with too few beams: it must creak or snap, splash, and end in a loss.
+  async function lossJob() {
+    const page = await open(browser, url, PHONE, 3);
+    const lv = await page.evaluate(() => { const l = Levels.LEVELS[3]; return { nodes: Physics.nodePositions(l, l.reference), members: l.reference.members }; });
+    await page.click('.level-btn:nth-child(4)');
+    await page.mouse.click(5, 200);   // the bank: only a message, but it is a tap
+    const at = await page.evaluate((ns) => ns.map(bridgecraftToScreen), lv.nodes);
+    for (const q of at.slice(2)) await page.mouse.click(q.x, q.y);
+    for (const m of lv.members.filter((_, i) => i !== 3 && i !== 5)) {
+      await page.mouse.move(at[m.a].x, at[m.a].y);
+      await page.mouse.down();
+      await page.mouse.move(at[m.b].x, at[m.b].y, { steps: 2 });
+      await page.mouse.up();
+    }
+    await page.click('#test-btn');
+    await page.waitForSelector('#result:not([hidden])', { timeout: 60000 });
+    if (await page.innerText('#result-title') !== 'Not this time') failures.push('a weak bridge wins level 4');
+    const played = await page.evaluate(() => Sound.played);
+    for (const name of ['joint', 'beam', 'snap', 'splash']) if (!played[name]) failures.push('no sound: ' + name);
+    console.log(`${engine} weak bridge in L4: lost, sounds ${JSON.stringify(played)}`);
+    await page.context().close();
+  }
   async function menus(size) {
     const page = await open(browser, url, size, 0);
     const name = `${size.width}x${size.height}`;
+    // No sound before the first tap; the mute button is remembered.
+    if (await page.evaluate(() => Sound.state()) !== 'none') failures.push('sound starts before a tap');
+    await page.click('#mute');
+    await page.reload();
+    if (await page.getAttribute('#mute', 'aria-pressed') !== 'true') failures.push('mute is not remembered');
+    await page.click('#mute');
     // A new player sees the hint in level 1.
     await page.click('.level-btn:nth-child(1)');
     if (!(await page.isVisible('#hint'))) failures.push('L1: a new player gets no hint');
@@ -155,6 +184,7 @@ async function play(page, cdp, lv) {
     time: Physics.simulate(l, l.reference).time
   })));
   await first.context().close();
+  if (!only) jobs.push(lossJob);
   if (!only) PHONES.forEach((size) => jobs.push(() => menus(size)));
   levels.filter((l) => !only || only.includes(l.id)).sort((a, b) => b.time - a.time).forEach((lv) => jobs.push(() => levelJob(lv)));
   await Promise.all(Array.from({ length: WORKERS }, async () => { while (jobs.length) await jobs.shift()(); }));

@@ -9,6 +9,7 @@ Bridge-building puzzle game in plain HTML/JS/canvas. Runs in the browser and ins
 - `src/levels.js` vehicle catalogue, 10 beginner levels, 10 weather levels, reference truss generator
 - `src/weather.js` weather art only: wind sock, streaks, snow, ice (the rules are in physics.js)
 - `src/effects.js` splash, dust and splinters; only watches the simulation, never changes it
+- `src/sound.js` all sounds, made with WebAudio, and the remembered mute setting
 - `src/game.js` canvas art, input, screens, progress saved to localStorage
 - `sw.js` service worker (offline cache). Bump `CACHE` when any asset changes.
 - `manifest.json`, `icon.svg` home-screen install
@@ -41,6 +42,7 @@ Browser playtest (run it on Colab or a laptop, not on the Raspberry Pi):
 - Level 1 shows a hint (`#hint` in index.html: a flat row breaks, triangles hold) until it is won.
 - Road beams get planks once the road from the near bank reaches them (`sim.road`), also while building.
 - After a test is decided, `Physics.coast` keeps things falling for about a second before the card appears (`LOSS_PAUSE`, `WIN_PAUSE` in game.js). It cannot change the outcome.
+- Sound starts only after a tap (iOS rule): `unlock` in sound.js runs on every tap and also wakes the sound after a call. An iPhone on silent mode plays nothing.
 - The camera zooms to the river of the current level (`VIEW_*` in game.js). The menu plays level 6's reference bridge behind the buttons.
 
 ## Weather (levels 11 to 20)
@@ -57,7 +59,7 @@ Order: wind (11, 12), snow (13, 14), ice (15, 16), all four vehicles in clear we
 
 1. Published: https://rene-o.github.io/bridgecraft/ is served by GitHub Pages from `main`, so every push to `main` goes live.
 2. Test on a real iPhone in Safari (touch, layout, home-screen install).
-3. Art and sound: anchor plates, title art, sound.
+3. Art: anchor plates, title art.
 4. Physics feel: playtest with humans. Free-form bridges cost about half of the budget or less, so budgets can be tightened if it is too easy. Adjust `ITERATIONS`, `GRAVITY`, capacities or budgets as needed.
 5. UI: phones in portrait only get a "turn your phone" screen.
 6. Optional: a level editor, and daily challenge.
