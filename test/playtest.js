@@ -11,7 +11,9 @@ const playwright = require('playwright');
 
 const ROOT = path.join(__dirname, '..');
 const PHONE = { width: 852, height: 393 };   // iPhone 15 Pro, landscape
-const PHONES = [PHONE, { width: 667, height: 375 }, { width: 568, height: 320 }, { width: 932, height: 430 }];
+const UPRIGHT = { width: 393, height: 852 };
+const PHONES = [PHONE, { width: 667, height: 375 }, { width: 568, height: 320 }, { width: 932, height: 430 },
+  UPRIGHT, { width: 375, height: 667 }, { width: 320, height: 568 }];
 const WORKERS = 7;
 const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.json': 'application/json', '.svg': 'image/svg+xml', '.png': 'image/png' };
 
@@ -47,6 +49,14 @@ function checkLayout(page, where) {
       if (/^(note|hint)$/.test(el.id) && r.top < bridgecraftToScreen({ x: 0, y: 430 }).y + 6) bad.push(name + ' covers the deck');
       boxes.push([name, r]);
     }
+    // At the start of a level both ends of the bridge must be free to touch.
+    const start = document.getElementById('level-name').textContent.split('.')[0];
+    if (document.getElementById('zoom-out').disabled && document.getElementById('zoom').offsetParent) {
+      Physics.nodePositions(Levels.LEVELS[start - 1], { joints: [], members: [] }).forEach((p) => {
+        const q = bridgecraftToScreen(p);
+        for (const [name, r] of boxes) if (q.x > r.left - 10 && q.x < r.right + 10 && q.y > r.top - 10 && q.y < r.bottom + 10) bad.push(name + ' covers an end of the bridge');
+      });
+    }
     return bad;
   }).then((bad) => bad.forEach((b) => failures.push(`${where}: ${b}`)));
 }
@@ -66,8 +76,8 @@ async function open(browser, url, size, doneUpTo) {
   return page;
 }
 
-async function play(page, cdp, lv) {
-  const shot = (name) => page.screenshot({ path: path.join(out, `${engine}-${name}.png`) });
+async function play(page, cdp, lv, tag = '') {
+  const shot = (name) => page.screenshot({ path: path.join(out, `${engine}-${name}${tag}.png`) });
   async function gesture(a, b) {
     const pts = b ? [a, { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 }, b] : [a];
     if (cdp) {
@@ -104,7 +114,7 @@ async function play(page, cdp, lv) {
   await page.waitForSelector('#result:not([hidden])', { timeout: 90000 });
   if (!(await page.evaluate(() => Sound.played.win))) failures.push(`L${lv.id}: no sound for winning`);
   const title = await page.innerText('#result-title');
-  console.log(`${engine} L${lv.id}: ${title} | ${budget} | ${await page.innerText('#result-text')}`);
+  console.log(`${engine} L${lv.id}${tag}: ${title} | ${budget} | ${await page.innerText('#result-text')}`);
   if (title !== 'Bridge holds!') failures.push(`L${lv.id}: ${title}`);
   await checkLayout(page, `L${lv.id} result`);
   if (lv.id === 1 || lv.id === 20) await shot(`L${lv.id}-result`);
@@ -172,9 +182,9 @@ async function play(page, cdp, lv) {
     await page.context().close();
   }
   // Each level starts from the progress a player would have there.
-  async function levelJob(lv) {
-    const page = await open(browser, url, PHONE, lv.id - 1);
-    await play(page, engine === 'chromium' ? await page.context().newCDPSession(page) : null, lv);
+  async function levelJob(lv, size = PHONE, tag = '') {
+    const page = await open(browser, url, size, lv.id - 1);
+    await play(page, engine === 'chromium' ? await page.context().newCDPSession(page) : null, lv, tag);
     await page.context().close();
   }
 
@@ -184,9 +194,70 @@ async function play(page, cdp, lv) {
     time: Physics.simulate(l, l.reference).time
   })));
   await first.context().close();
+  // Fingers: each entry of steps is the list of touch points at that moment.
+  async function touch(cdp, steps) {
+    for (let i = 0; i < steps.length; i++) await cdp.send('Input.dispatchTouchEvent', { type: i ? 'touchMove' : 'touchStart', touchPoints: steps[i].map((p, id) => ({ x: p.x, y: p.y, id })) });
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+  }
+  // Pinch to zoom in, then build all of level 3 while zoomed in, moving the view with two fingers.
+  async function zoomJob() {
+    const page = await open(browser, url, UPRIGHT, 2);
+    const cdp = await page.context().newCDPSession(page);
+    const mid = { x: UPRIGHT.width / 2, y: UPRIGHT.height / 2 };
+    const pair = (d, dx = 0, dy = 0) => [{ x: mid.x - d + dx, y: mid.y + dy }, { x: mid.x + d + dx, y: mid.y + dy }];
+    const toScreen = (p) => page.evaluate((q) => bridgecraftToScreen(q), p);
+    const scale = async () => (await toScreen({ x: 1, y: 0 })).x - (await toScreen({ x: 0, y: 0 })).x;
+    await page.click('.level-btn:nth-child(3)');
+    const before = await scale();
+    await touch(cdp, [pair(40), pair(70), pair(100)]);
+    const zoomed = await scale();
+    if (Math.abs(zoomed / before - 2.5) > 0.05) failures.push(`pinch zooms ${(zoomed / before).toFixed(2)}x instead of 2.5x`);
+    if (await page.evaluate(() => bridgecraftDesign().joints.length)) failures.push('a pinch places joints');
+    const lv = await page.evaluate(() => { const l = Levels.LEVELS[2]; return { nodes: Physics.nodePositions(l, l.reference), members: l.reference.members }; });
+    async function show(p) {   // bring a world point near the middle
+      for (let k = 0; k < 6; k++) {
+        const q = await toScreen(p);
+        const dx = Math.max(-90, Math.min(90, mid.x - q.x)), dy = Math.max(-90, Math.min(90, mid.y - q.y));
+        if (Math.hypot(dx, dy) < 40) return;
+        await touch(cdp, [pair(60), pair(60, dx / 2, dy / 2), pair(60, dx, dy)]);
+      }
+    }
+    for (const n of lv.nodes.slice(2)) { await show(n); await touch(cdp, [[await toScreen(n)]]); }
+    for (const m of lv.members) {
+      const a = lv.nodes[m.a], b = lv.nodes[m.b], c = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
+      await show(c);
+      await touch(cdp, [[await toScreen(a)], [await toScreen(c)], [await toScreen(b)]]);
+    }
+    await page.waitForTimeout(100);
+    await page.screenshot({ path: path.join(out, `${engine}-zoomed.png`) });
+    await checkLayout(page, 'zoomed');
+    const built = await page.evaluate(() => bridgecraftDesign());
+    if (built.joints.length !== lv.nodes.length - 2 || built.members.length !== lv.members.length) failures.push(`zoomed building gave ${built.joints.length} joints and ${built.members.length} beams`);
+    // One finger from an empty spot moves the view and changes nothing.
+    const x0 = (await toScreen({ x: 0, y: 0 })).x;
+    await touch(cdp, [[{ x: 200, y: 640 }], [{ x: 180, y: 640 }], [{ x: 150, y: 640 }]]);
+    const x1 = (await toScreen({ x: 0, y: 0 })).x;
+    await touch(cdp, [[{ x: 150, y: 640 }], [{ x: 180, y: 640 }], [{ x: 200, y: 640 }]]);
+    const x2 = (await toScreen({ x: 0, y: 0 })).x;
+    if (x1 === x0 && x2 === x1) failures.push('one finger does not move the view');
+    if (await page.evaluate(() => bridgecraftDesign().joints.length) !== built.joints.length) failures.push('moving the view places a joint');
+    await page.click('#test-btn');
+    if (Math.abs(await scale() - before) > 0.01) failures.push('the test does not show the whole bridge');
+    await page.waitForSelector('#result:not([hidden])', { timeout: 60000 });
+    const title = await page.innerText('#result-title');
+    if (title !== 'Bridge holds!') failures.push('zoomed L3: ' + title);
+    await page.click('#result-secondary');
+    for (let k = 0; k < 6 && !(await page.isDisabled('#zoom-out')); k++) await page.click('#zoom-out');
+    if (Math.abs(await scale() - before) > 0.01) failures.push('zooming out does not end at the whole river');
+    console.log(`${engine} L3 built upright while zoomed in: ${title}`);
+    await page.context().close();
+  }
   if (!only) jobs.push(lossJob);
+  if (!only && engine === 'chromium') jobs.push(zoomJob);
   if (!only) PHONES.forEach((size) => jobs.push(() => menus(size)));
   levels.filter((l) => !only || only.includes(l.id)).sort((a, b) => b.time - a.time).forEach((lv) => jobs.push(() => levelJob(lv)));
+  // The narrowest and the widest rivers, held upright.
+  levels.filter((l) => !only && [1, 10, 12, 20].includes(l.id)).forEach((lv) => jobs.splice(2, 0, () => levelJob(lv, UPRIGHT, '-upright')));
   await Promise.all(Array.from({ length: WORKERS }, async () => { while (jobs.length) await jobs.shift()(); }));
   await browser.close();
   srv.close();

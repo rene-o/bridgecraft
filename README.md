@@ -4,13 +4,14 @@ A bridge-building puzzle game that runs in the browser and installs to your iPho
 
 ## Play
 
-Play at https://rene-o.github.io/bridgecraft/ (on a phone, hold it sideways).
+Play at https://rene-o.github.io/bridgecraft/.
 To add it to your iPhone home screen: Safari, Share, Add to Home Screen.
 
 ## How to play
 
 - Tap an empty spot to place a joint. Drag from one joint to another to build a member.
 - Tap a joint (without dragging) to remove it. Tap a member to remove it. Undo takes back the last change.
+- Pinch or use + and - to zoom in. Drag from an empty spot, or with two fingers, to move the view.
 - Choose wood or steel. Steel is stronger but costs more.
 - A beam has a maximum length. Vehicles drive on beams that are not too steep, so keep the road connected from bank to bank.
 - Press Test. Vehicles drive from the left bank to the right bank. Every vehicle must cross.

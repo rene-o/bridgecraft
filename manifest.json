@@ -3,7 +3,7 @@
   "short_name": "Bridgecraft",
   "start_url": "./index.html",
   "display": "standalone",
-  "orientation": "landscape",
+  "orientation": "any",
   "background_color": "#7fc4ea",
   "theme_color": "#7fc4ea",
   "icons": [

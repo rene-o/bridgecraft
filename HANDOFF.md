@@ -14,7 +14,7 @@ Bridge-building puzzle game in plain HTML/JS/canvas. Runs in the browser and ins
 - `sw.js` service worker (offline cache). Bump `CACHE` when any asset changes.
 - `manifest.json`, `icon.svg` home-screen install
 - `test/verify.js` every level's reference bridge must pass (exit code 1 otherwise)
-- `test/playtest.js` builds every reference bridge by touch in Chromium and by mouse in WebKit, presses Test, and checks the layout on four phone sizes (Playwright for Node). `test/playtest.py` only starts it.
+- `test/playtest.js` builds every reference bridge by touch in Chromium and by mouse in WebKit, presses Test, and checks the layout on seven phone sizes, upright and sideways, plus zoomed building, a losing bridge and the sounds (Playwright for Node). `test/playtest.py` only starts it.
 - `test/search.js` finds the cheapest bridges per level, used to set references and budgets. For wind and snow it also prints the cheapest regular truss in calm weather. It takes level ids, so levels can run in parallel.
 - `test/margin.js` peak load / capacity per reference bridge (aim below ~0.8)
 
@@ -43,7 +43,8 @@ Browser playtest (run it on Colab or a laptop, not on the Raspberry Pi):
 - Road beams get planks once the road from the near bank reaches them (`sim.road`), also while building.
 - After a test is decided, `Physics.coast` keeps things falling for about a second before the card appears (`LOSS_PAUSE`, `WIN_PAUSE` in game.js). It cannot change the outcome.
 - Sound starts only after a tap (iOS rule): `unlock` in sound.js runs on every tap and also wakes the sound after a call. An iPhone on silent mode plays nothing.
-- The camera zooms to the river of the current level (`VIEW_*` in game.js). The menu plays level 6's reference bridge behind the buttons.
+- The camera fits the river of the current level (`VIEW_*` in game.js), upright and sideways. While building the player can zoom up to 4x: pinch, + and - buttons, or mouse wheel. Two fingers move the view, and so does one finger that starts on an empty spot. A test always shows the whole bridge.
+- Tap distances are set in screen pixels (`limits()` in game.js), so zooming in makes building more precise. The menu plays level 6's reference bridge behind the buttons.
 
 ## Weather (levels 11 to 20)
 
@@ -61,7 +62,7 @@ Order: wind (11, 12), snow (13, 14), ice (15, 16), all four vehicles in clear we
 2. Test on a real iPhone in Safari (touch, layout, home-screen install).
 3. Art: anchor plates, title art.
 4. Physics feel: playtest with humans. Free-form bridges cost about half of the budget or less, so budgets can be tightened if it is too easy. Adjust `ITERATIONS`, `GRAVITY`, capacities or budgets as needed.
-5. UI: phones in portrait only get a "turn your phone" screen.
+5. UI: the zoom has not been tried with real fingers yet, only with simulated touches.
 6. Optional: a level editor, and daily challenge.
 
 ## Design notes for the next person

@@ -12,13 +12,16 @@
   var Snd = window.Sound;
   var LOSS_PAUSE = 1.1, WIN_PAUSE = 0.6;    // seconds between the end of a test and its card
   var VIEW_TOP = 200, VIEW_BOTTOM = 580;   // world heights that are always visible
-  var VIEW_SIDE = 110;                      // bank shown on each side of the river
+  var VIEW_SIDE = 110, VIEW_SIDE_UPRIGHT = 56;   // bank shown on each side of the river
+  var ZOOM_MAX = 4, ZOOM_STEP = 1.5;
   var MENU_LEVEL = L.LEVELS[5];             // its reference bridge plays behind the menu
   var STORAGE_KEY = 'bridgecraft.progress.v1';
   var GRID = L.GRID;
+  // How close a tap must be, in screen pixels; limits() turns them into world units.
   var NODE_HIT = 16;
   var TOUCH_HIT = 28;   // fingers get a larger target for dragging
   var MEMBER_HIT = 9;
+  var MOVE_MIN = 8;     // a finger that moves less than this is a tap
   var MIN_MEMBER = 16;
   var TOP_LIMIT = 230;
 
@@ -37,6 +40,9 @@
     undoBtn: document.getElementById('undo-btn'),
     clearBtn: document.getElementById('clear-btn'),
     testBtn: document.getElementById('test-btn'),
+    zoom: document.getElementById('zoom'),
+    zoomIn: document.getElementById('zoom-in'),
+    zoomOut: document.getElementById('zoom-out'),
     mute: document.getElementById('mute'),
     menuBtn: document.getElementById('menu-btn'),
     result: document.getElementById('result'),
@@ -66,7 +72,11 @@
     plan: null,   // untouched simulation of the current design: where the road and the snow are
     acc: 0,
     ended: 0,     // seconds since the test was decided
-    view: null
+    view: null,
+    zoom: 1,       // 1 shows the whole river; only used while building
+    cam: null,     // world point in the middle of the screen when zoomed in
+    touches: {},
+    pinch: null
   };
 
   // ---------- progress ----------
@@ -97,13 +107,51 @@
     canvas.style.height = h + 'px';
     var lv = state.level || MENU_LEVEL;
     var tall = VIEW_BOTTOM - VIEW_TOP;
-    state.scale = Math.min(w / (lv.rightX - lv.leftX + 2 * VIEW_SIDE), h / tall);
-    state.ox = w / 2 - (lv.leftX + lv.rightX) / 2 * state.scale;
-    state.oy = (h - tall * state.scale) / 2 - VIEW_TOP * state.scale;
+    var side = w < h ? VIEW_SIDE_UPRIGHT : VIEW_SIDE;
+    var midX = (lv.leftX + lv.rightX) / 2, midY = (VIEW_TOP + VIEW_BOTTOM) / 2;
+    var fit = Math.min(w / (lv.rightX - lv.leftX + 2 * side), h / tall);
+    var zoom = state.screen === 'build' ? state.zoom : 1;
+    state.side = side;
+    state.scale = fit * zoom;
+    // Zoomed in, the view stays inside what is visible without zoom.
+    var roomX = w / 2 / fit * (1 - 1 / zoom), roomY = h / 2 / fit * (1 - 1 / zoom);
+    if (!state.cam) state.cam = { x: midX, y: midY };
+    var camX = Math.max(midX - roomX, Math.min(midX + roomX, state.cam.x));
+    var camY = Math.max(midY - roomY, Math.min(midY + roomY, state.cam.y));
+    if (state.screen === 'build') state.cam = { x: camX, y: camY };
+    state.ox = w / 2 - camX * state.scale;
+    state.oy = h / 2 - camY * state.scale;
     state.dpr = dpr;
     state.view = {
       x0: -state.ox / state.scale, x1: (w - state.ox) / state.scale,
       y0: -state.oy / state.scale, y1: (h - state.oy) / state.scale
+    };
+  }
+
+  // Zooms so that the world point under (sx, sy) ends up under (tx, ty), screen pixels.
+  function zoomTo(zoom, sx, sy, tx, ty) {
+    var at = toWorld({ clientX: sx, clientY: sy });
+    var before = state.zoom;
+    state.zoom = Math.max(1, Math.min(ZOOM_MAX, zoom));
+    var scale = state.scale / before * state.zoom;
+    state.cam = { x: at.x - (tx - window.innerWidth / 2) / scale, y: at.y - (ty - window.innerHeight / 2) / scale };
+    resize();
+    showZoom();
+  }
+
+  function showZoom() {
+    ui.zoomIn.disabled = state.zoom >= ZOOM_MAX;
+    ui.zoomOut.disabled = state.zoom <= 1;
+  }
+
+  // Tap distances in world units. On a small scale they may not swallow the neighbouring grid points.
+  function limits() {
+    var k = 1 / state.scale;
+    return {
+      node: Math.min(NODE_HIT, Math.max(9, NODE_HIT * k)),
+      touch: Math.min(38, Math.max(12, TOUCH_HIT * k)),
+      member: Math.min(12, Math.max(4, MEMBER_HIT * k)),
+      move: MOVE_MIN * k
     };
   }
 
@@ -135,7 +183,7 @@
 
   function hitNode(p, radius) {
     var list = nodes();
-    var best = -1, bestD = radius || NODE_HIT;
+    var best = -1, bestD = radius || limits().node;
     for (var i = 0; i < list.length; i++) {
       var d = Math.hypot(list[i].x - p.x, list[i].y - p.y);
       if (d < bestD) { bestD = d; best = i; }
@@ -153,7 +201,7 @@
 
   function hitMember(p) {
     var list = nodes();
-    var best = -1, bestD = MEMBER_HIT;
+    var best = -1, bestD = limits().member;
     state.members.forEach(function (m, i) {
       var d = distToSeg(p, list[m.a], list[m.b]);
       if (d < bestD) { bestD = d; best = i; }
@@ -244,13 +292,34 @@
   }
 
   // ---------- input ----------
+  // One finger builds, or moves the view when it drags from an empty spot. Two fingers zoom and move.
+  function dropGesture() {
+    state.drag = null;
+    state.pending = null;
+    state.pointer = null;
+  }
+
+  function fingers() {
+    var ids = Object.keys(state.touches);
+    if (ids.length < 2) return null;
+    var a = state.touches[ids[0]], b = state.touches[ids[1]];
+    return { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2, d: Math.max(20, Math.hypot(a.x - b.x, a.y - b.y)) };
+  }
+
   canvas.addEventListener('pointerdown', function (e) {
-    if (state.screen !== 'build' || state.pointer) return;
+    if (state.screen !== 'build') return;
     canvas.setPointerCapture(e.pointerId);
+    state.touches[e.pointerId] = { x: e.clientX, y: e.clientY };
+    if (Object.keys(state.touches).length > 1) {
+      dropGesture();
+      state.pinch = fingers();
+      return;
+    }
     var p = toWorld(e);
-    var reach = e.pointerType === 'mouse' ? NODE_HIT : TOUCH_HIT;
+    var lim = limits();
+    var reach = e.pointerType === 'mouse' ? lim.node : lim.touch;
     var n = hitNode(p, reach);
-    state.pointer = { id: e.pointerId, start: p, cur: p, moved: false, reach: reach };
+    state.pointer = { id: e.pointerId, start: p, cur: p, moved: false, reach: reach, sx: e.clientX, sy: e.clientY };
     if (n >= 0) state.drag = { from: n };
     // A tap only counts as "on the joint" when it is close; otherwise it is a member or an empty spot.
     if (hitNode(p) < 0) {
@@ -260,19 +329,38 @@
   });
 
   canvas.addEventListener('pointermove', function (e) {
-    if (!state.pointer || e.pointerId !== state.pointer.id) return;
-    var p = toWorld(e);
-    state.pointer.cur = p;
-    if (Math.hypot(p.x - state.pointer.start.x, p.y - state.pointer.start.y) > 8) {
-      state.pointer.moved = true;
+    if (!state.touches[e.pointerId]) return;
+    state.touches[e.pointerId] = { x: e.clientX, y: e.clientY };
+    if (state.pinch) {
+      var now = fingers(), was = state.pinch;
+      if (!now) return;
+      zoomTo(state.zoom * now.d / was.d, was.x, was.y, now.x, now.y);
+      state.pinch = now;
+      return;
     }
+    var ptr = state.pointer;
+    if (!ptr || e.pointerId !== ptr.id) return;
+    var p = toWorld(e);
+    if (Math.hypot(p.x - ptr.start.x, p.y - ptr.start.y) > limits().move) ptr.moved = true;
+    if (ptr.moved && !state.drag) {
+      zoomTo(state.zoom, ptr.sx, ptr.sy, e.clientX, e.clientY);
+      ptr.sx = e.clientX;
+      ptr.sy = e.clientY;
+      p = ptr.start = toWorld(e);
+    }
+    ptr.cur = p;
   });
 
   canvas.addEventListener('pointerup', function (e) {
+    delete state.touches[e.pointerId];
+    if (state.pinch) {
+      // Only when all fingers are up may the next touch build again.
+      if (!Object.keys(state.touches).length) state.pinch = null;
+      return;
+    }
     if (state.screen !== 'build' || !state.pointer || e.pointerId !== state.pointer.id) return;
     var p = toWorld(e);
-    var moved = state.pointer.moved;
-    if (moved) {
+    if (state.pointer.moved) {
       if (state.drag) {
         var target = hitNode(p, state.pointer.reach);
         if (target >= 0 && target !== state.drag.from) addMember(state.drag.from, target);
@@ -283,16 +371,22 @@
     } else if (state.drag) {
       removeNode(state.drag.from);
     }
-    state.drag = null;
-    state.pending = null;
-    state.pointer = null;
+    dropGesture();
   });
 
-  canvas.addEventListener('pointercancel', function () {
-    state.drag = null;
-    state.pending = null;
-    state.pointer = null;
+  canvas.addEventListener('pointercancel', function (e) {
+    delete state.touches[e.pointerId];
+    if (!Object.keys(state.touches).length) state.pinch = null;
+    dropGesture();
   });
+
+  canvas.addEventListener('wheel', function (e) {
+    e.preventDefault();
+    if (state.screen !== 'build') return;
+    zoomTo(state.zoom * Math.exp(-e.deltaY * 0.002), e.clientX, e.clientY, e.clientX, e.clientY);
+  }, { passive: false });
+  // Safari would zoom the whole page instead.
+  document.addEventListener('gesturestart', function (e) { e.preventDefault(); });
 
   // ---------- controls ----------
   ui.matBtn.addEventListener('click', function () {
@@ -308,6 +402,12 @@
     state.members = [];
     refreshHud();
   });
+  function zoomButton(factor) {
+    var x = window.innerWidth / 2, y = window.innerHeight / 2;
+    zoomTo(factor < 1 && state.zoom * factor < 1.1 ? 1 : state.zoom * factor, x, y, x, y);
+  }
+  ui.zoomIn.addEventListener('click', function () { zoomButton(ZOOM_STEP); });
+  ui.zoomOut.addEventListener('click', function () { zoomButton(1 / ZOOM_STEP); });
   ui.testBtn.addEventListener('click', startTest);
   ui.menuBtn.addEventListener('click', showMenu);
   function showMute() { ui.mute.setAttribute('aria-pressed', Snd.isMuted() ? 'true' : 'false'); }
@@ -371,6 +471,13 @@
     ui.result.hidden = true;
     ui.build.hidden = false;
     ui.testBtn.disabled = false;
+    ui.zoom.hidden = false;
+    state.zoom = 1;
+    state.cam = null;
+    state.touches = {};
+    state.pinch = null;
+    dropGesture();
+    showZoom();
     showNote();
     resize();
     refreshHud();
@@ -387,9 +494,11 @@
     ui.note.hidden = true;
     ui.hint.hidden = true;
     state.sim = P.createSim(state.level, design());
-    state.pointer = null;
-    state.drag = null;
-    state.pending = null;
+    state.touches = {};
+    state.pinch = null;
+    dropGesture();
+    ui.zoom.hidden = true;
+    resize();   // the test shows the whole bridge
     ui.testBtn.disabled = true;
     ui.undoBtn.disabled = true;
     ui.clearBtn.disabled = true;
@@ -445,6 +554,8 @@
     FX.reset();
     ui.result.hidden = true;
     ui.testBtn.disabled = false;
+    ui.zoom.hidden = false;
+    resize();
     showNote();
     refreshHud();
   }
@@ -660,7 +771,7 @@
     drawBank(state.view.x0, lv.leftX + 2, lv.leftX, lv.bankY, -1, t, wind);
     drawBank(lv.rightX - 2, state.view.x1, lv.rightX, lv.rightY, 1, t, wind);
     if (lv.wind) {
-      W.sock(ctx, lv.rightX + 64, lv.rightY, wind, t);
+      W.sock(ctx, lv.rightX + state.side - 46, lv.rightY, wind, t);
       W.streaks(ctx, state.view, wind, t);
     }
     drawBridgeDeckShadow();
@@ -888,7 +999,18 @@
         var from = list[state.drag.from];
         var to = state.pointer.cur;
         var tooLong = Math.hypot(to.x - from.x, to.y - from.y) > P.MAX_MEMBER + GRID / 2;
+        // Rings around the joints this beam will connect; a finger hides the joint itself.
+        var end = hitNode(to, state.pointer.reach);
+        if (end >= 0 && end !== state.drag.from) to = list[end];
+        else end = -1;
         drawBeam(from, to, state.mat, tooLong ? 1 : 0, true);
+        ctx.strokeStyle = '#ffffff';
+        ctx.lineWidth = 3;
+        [from].concat(end >= 0 ? [list[end]] : []).forEach(function (q) {
+          ctx.beginPath();
+          ctx.arc(q.x, q.y, 13, 0, Math.PI * 2);
+          ctx.stroke();
+        });
       }
       if (state.pending && state.pending.kind === 'empty' && state.pointer && !state.pointer.moved) {
         var s = snap(state.pointer.cur);
@@ -1008,6 +1130,7 @@
   window.bridgecraftToScreen = function (p) {
     return { x: p.x * state.scale + state.ox, y: p.y * state.scale + state.oy };
   };
+  window.bridgecraftDesign = design;
   showMenu();
   requestAnimationFrame(frame);
 
